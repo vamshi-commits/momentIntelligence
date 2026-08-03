@@ -15,6 +15,7 @@ from app.db.models.video import Video, AnalysisReport
 from app.ai.pose_extractor import PoseExtractor
 from app.ai.angle_calculator import AngleCalculator
 from app.ai.movement_analytics import MovementAnalytics
+from app.ai.peak_detector import PeakMomentDetector
 from app.ai.report_generator import ReportGenerator
 from app.ai.visualizer import PoseVisualizer
 from app.utils.ffmpeg_utils import get_video_info, convert_video_to_mp4
@@ -76,6 +77,7 @@ class AnalysisService:
                 frame_data_list = []
                 time_series_angles = []
 
+                # Pass 1: Extract Pose Landmarks & Joint Angles per frame
                 frame_idx = 0
                 while cap.isOpened():
                     ret, frame_bgr = cap.read()
@@ -85,13 +87,10 @@ class AnalysisService:
                     frame_idx += 1
                     timestamp_sec = round(frame_idx / (info["fps"] if info["fps"] > 0 else 30.0), 3)
 
-                    # Extract Pose
                     pose_result = pose_extractor.process_frame(frame_bgr)
                     if pose_result:
                         landmarks_2d = pose_result["landmarks_2d"]
                         landmarks_3d = pose_result["landmarks_3d"]
-
-                        # Calculate Angles
                         angles = AngleCalculator.compute_joint_angles(landmarks_3d)
 
                         frame_entry = {
@@ -109,31 +108,56 @@ class AnalysisService:
                         }
                         time_series_angles.append(time_series_entry)
 
-                        # Render Pose Overlay Frame
+                pose_extractor.close()
+
+                # Calculate Movement Analytics, Scores, & Phase Segmentation
+                analytics = MovementAnalytics.calculate_metrics(frame_data_list)
+                movement_phases = analytics.get("movement_phases", [])
+                peak_frame_idx = analytics.get("peak_frame_idx", 0)
+
+                # Pass 2: Render Annotated Video Overlay & Save Snapshots
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                frame_idx = 0
+                data_dict = {f["frame"]: f for f in frame_data_list}
+
+                while cap.isOpened():
+                    ret, frame_bgr = cap.read()
+                    if not ret or frame_bgr is None:
+                        break
+
+                    frame_idx += 1
+                    f_data = data_dict.get(frame_idx)
+                    p_name = movement_phases[frame_idx - 1] if frame_idx - 1 < len(movement_phases) else "EXECUTION"
+                    is_peak = (frame_idx == peak_frame_idx + 1)
+
+                    if f_data:
                         overlay_frame = PoseVisualizer.draw_pose_overlay(
                             frame=frame_bgr,
-                            landmarks_2d=landmarks_2d,
-                            angles=angles,
+                            landmarks_2d=f_data["landmarks_2d"],
+                            angles=f_data["angles"],
                             frame_idx=frame_idx,
                             total_frames=info["total_frames"],
-                            fps=info["fps"]
+                            fps=info["fps"],
+                            phase_name=p_name,
+                            is_peak_frame=is_peak
                         )
-                        writer.write(overlay_frame)
+
+                        # If peak kinematic frame, hold for 25 frames (~0.85 sec freeze-frame pause effect)
+                        if is_peak:
+                            for _ in range(25):
+                                writer.write(overlay_frame)
+                        else:
+                            writer.write(overlay_frame)
                     else:
-                        # Write original frame if no pose detected
                         writer.write(frame_bgr)
 
                 cap.release()
                 writer.release()
-                pose_extractor.close()
 
                 # Re-encode overlay with FFmpeg if available for web browser compatibility
                 temp_converted = overlay_abs_path + ".web.mp4"
                 if convert_video_to_mp4(overlay_abs_path, temp_converted):
                     os.replace(temp_converted, overlay_abs_path)
-
-                # 3. Calculate Movement Analytics & Scores
-                analytics = MovementAnalytics.calculate_metrics(frame_data_list)
 
                 # 4. Generate JSON Report
                 video_meta = {
@@ -144,7 +168,6 @@ class AnalysisService:
                     "fps": video.fps,
                     "resolution": f"{video.width}x{video.height}"
                 }
-                # Extract representative keyframe landmark positions
                 rep_idx = len(frame_data_list) // 2 if frame_data_list else 0
                 representative_landmarks = frame_data_list[rep_idx].get("landmarks_2d", []) if frame_data_list else []
 

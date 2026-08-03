@@ -4,7 +4,33 @@ import numpy as np
 import pytest
 from app.ai.angle_calculator import AngleCalculator
 from app.ai.movement_analytics import MovementAnalytics
+from app.ai.peak_detector import PeakMomentDetector
 from app.ai.report_generator import ReportGenerator
+
+def test_peak_moment_detector():
+    mock_frames = []
+    for f in range(1, 31):
+        knee_angle = 170.0 - (45.0 * np.sin(f / 5.0))
+        mock_frames.append({
+            "frame": f,
+            "timestamp_sec": f / 30.0,
+            "angles": {
+                "left_knee": knee_angle,
+                "right_knee": knee_angle + 1.0,
+                "left_elbow": 140.0,
+                "right_elbow": 140.0,
+                "left_hip": 160.0,
+                "right_hip": 160.0,
+            }
+        })
+
+    peaks = PeakMomentDetector.detect_peak_moments(mock_frames, fps=30.0)
+    assert isinstance(peaks, list)
+    assert len(peaks) > 0
+    assert "frame" in peaks[0]
+    assert "form_score" in peaks[0]
+    assert "label" in peaks[0]
+    assert "coaching_tip" in peaks[0]
 
 def test_angle_calculator_90_degrees():
     # Right angle: A=(1,0,0), B=(0,0,0), C=(0,1,0)

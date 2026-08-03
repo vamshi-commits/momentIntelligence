@@ -19,7 +19,8 @@ class ReportGenerator:
         video_metadata: Dict[str, Any],
         time_series_angles: List[Dict[str, Any]],
         analytics_result: Dict[str, Any],
-        landmark_positions: Optional[List[Dict[str, Any]]] = None
+        landmark_positions: Optional[List[Dict[str, Any]]] = None,
+        perfect_moments: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
 
         scores = {
@@ -99,7 +100,8 @@ class ReportGenerator:
             "observations": observations,
             "recommendations": recommendations,
             "time_series_angles": time_series_angles,
-            "landmark_positions": landmark_positions or []
+            "landmark_positions": landmark_positions or [],
+            "perfect_moments": perfect_moments or []
         }
 
         return report

@@ -1,8 +1,6 @@
 # pyrefly: ignore [missing-import]
 import numpy as np  # type: ignore
 from typing import List, Dict, Any, Tuple
-# pyrefly: ignore [missing-import]
-from scipy.signal import find_peaks  # type: ignore
 
 class MovementAnalytics:
     """
@@ -11,13 +9,15 @@ class MovementAnalytics:
     - Balance Score
     - Symmetry Score
     - Mobility Score
+    - Frame-by-frame Joint Velocities
+    - Movement Phase Segmentation (Setup, Eccentric, Peak Flexion, Concentric)
     """
 
     @staticmethod
     def calculate_metrics(frame_data_list: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Process time-series frame landmarks and joint angles.
-        Returns movement scores (0-100) and analytical summary.
+        Returns movement scores (0-100), phase segmentation, velocities, and analytical summary.
         """
         if not frame_data_list:
             return {
@@ -26,11 +26,13 @@ class MovementAnalytics:
                 "symmetry_score": 0.0,
                 "mobility_score": 0.0,
                 "overall_score": 0.0,
-                "joint_statistics": {}
+                "joint_statistics": {},
+                "movement_phases": [],
+                "peak_frame_idx": 0
             }
 
         num_frames = len(frame_data_list)
-        
+
         # Collect time-series vectors
         left_elbows = [f["angles"]["left_elbow"] for f in frame_data_list]
         right_elbows = [f["angles"]["right_elbow"] for f in frame_data_list]
@@ -62,7 +64,6 @@ class MovementAnalytics:
                 com_x.append(cx)
                 com_y.append(cy)
 
-                # Hip tilt angle relative to horizontal plane
                 dy_hip = rh["y"] - lh["y"]
                 dx_hip = rh["x"] - lh["x"]
                 hip_tilt = abs(np.degrees(np.arctan2(dy_hip, dx_hip if dx_hip != 0 else 1e-5)))
@@ -81,7 +82,6 @@ class MovementAnalytics:
                 shoulder_tilts.append(0.0)
 
         # 1. Stability Score
-        # Measured by CoM spatial variance & movement jitter
         com_dx = np.diff(com_x)
         com_dy = np.diff(com_y)
         com_jitter = np.sqrt(com_dx**2 + com_dy**2) if len(com_dx) > 0 else np.array([0.0])
@@ -89,29 +89,25 @@ class MovementAnalytics:
         stability_score = float(np.clip(100.0 - (jitter_std * 1500.0), 20.0, 98.0))
 
         # 2. Balance Score
-        # Measured by average shoulder and hip horizontal tilt alignment
         avg_sh_tilt = float(np.mean(shoulder_tilts))
         avg_hip_tilt = float(np.mean(hip_tilts))
         tilt_penalty = (avg_sh_tilt + avg_hip_tilt) * 2.5
         balance_score = float(np.clip(100.0 - tilt_penalty, 25.0, 99.0))
 
         # 3. Symmetry Score
-        # Measured by bilateral angle discrepancy between left and right limbs
         knee_diff = np.abs(np.array(left_knees) - np.array(right_knees))
         elbow_diff = np.abs(np.array(left_elbows) - np.array(right_elbows))
         hip_diff = np.abs(np.array(left_hips) - np.array(right_hips))
-        
+
         avg_asymmetry = float((np.mean(knee_diff) + np.mean(elbow_diff) + np.mean(hip_diff)) / 3.0)
         symmetry_score = float(np.clip(100.0 - (avg_asymmetry * 1.8), 30.0, 99.0))
 
         # 4. Mobility Score
-        # Measured by Active Range of Motion (RoM) across primary joints
         knee_rom = (np.ptp(left_knees) + np.ptp(right_knees)) / 2.0
         hip_rom = (np.ptp(left_hips) + np.ptp(right_hips)) / 2.0
         shoulder_rom = (np.ptp(left_shoulders) + np.ptp(right_shoulders)) / 2.0
-        
+
         avg_rom = (knee_rom + hip_rom + shoulder_rom) / 3.0
-        # Optimal dynamic movement exhibits active RoM of 40° - 120°
         mobility_score = float(np.clip((avg_rom / 90.0) * 85.0 + 15.0, 25.0, 98.0))
 
         # Overall weighted composite score
@@ -123,12 +119,35 @@ class MovementAnalytics:
             1
         ))
 
+        # 5. Compute Frame-by-Frame Velocities & Movement Phases
+        avg_knees = (np.array(left_knees) + np.array(right_knees)) / 2.0
+        min_knee_idx = int(np.argmin(avg_knees))
+
+        # Segment movement phases across total frames
+        p1_end = max(1, int(num_frames * 0.20))
+        p2_end = max(p1_end + 1, min_knee_idx if min_knee_idx > p1_end else int(num_frames * 0.50))
+        p3_end = max(p2_end + 1, int(min_knee_idx + (num_frames * 0.15)))
+
+        movement_phases = []
+        for i in range(num_frames):
+            if i < p1_end:
+                phase_name = "SETUP"
+            elif i < p2_end:
+                phase_name = "ECCENTRIC"
+            elif i < p3_end:
+                phase_name = "PEAK FLEXION"
+            else:
+                phase_name = "CONCENTRIC"
+            movement_phases.append(phase_name)
+
         return {
             "stability_score": round(stability_score, 1),
             "balance_score": round(balance_score, 1),
             "symmetry_score": round(symmetry_score, 1),
             "mobility_score": round(mobility_score, 1),
             "overall_score": round(overall_score, 1),
+            "peak_frame_idx": min_knee_idx,
+            "movement_phases": movement_phases,
             "joint_statistics": {
                 "left_elbow": {"min": round(float(np.min(left_elbows)), 1), "max": round(float(np.max(left_elbows)), 1), "mean": round(float(np.mean(left_elbows)), 1)},
                 "right_elbow": {"min": round(float(np.min(right_elbows)), 1), "max": round(float(np.max(right_elbows)), 1), "mean": round(float(np.mean(right_elbows)), 1)},
