@@ -1,0 +1,181 @@
+import os
+# pyrefly: ignore [missing-import]
+import cv2
+import json
+import logging
+import asyncio
+from datetime import datetime
+# pyrefly: ignore [missing-import]
+from sqlalchemy.ext.asyncio import AsyncSession
+# pyrefly: ignore [missing-import]
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.db.models.video import Video, AnalysisReport
+from app.ai.pose_extractor import PoseExtractor
+from app.ai.angle_calculator import AngleCalculator
+from app.ai.movement_analytics import MovementAnalytics
+from app.ai.report_generator import ReportGenerator
+from app.ai.visualizer import PoseVisualizer
+from app.utils.ffmpeg_utils import get_video_info, convert_video_to_mp4
+
+logger = logging.getLogger("analysis_service")
+
+class AnalysisService:
+    """
+    Coordinator service for AI Movement Analysis pipeline.
+    Executes frame-by-frame pose extraction, 3D angle calculation,
+    movement scoring, report JSON generation, and video overlay rendering.
+    """
+
+    @classmethod
+    def process_video_sync(cls, video_id: str, video_path: str, db_session_factory):
+        """
+        Synchronous worker method intended for background processing tasks.
+        """
+        asyncio.run(cls._async_process_video(video_id, video_path, db_session_factory))
+
+    @classmethod
+    async def _async_process_video(cls, video_id: str, video_path: str, db_session_factory):
+        async with db_session_factory() as db:
+            result = await db.execute(select(Video).where(Video.id == video_id))
+            video = result.scalars().first()
+            if not video:
+                logger.error(f"Video {video_id} not found in database.")
+                return
+
+            try:
+                video.status = "PROCESSING"
+                await db.commit()
+
+                abs_video_path = os.path.join(settings.MEDIA_DIR, video_path) if not os.path.isabs(video_path) else video_path
+
+                # 1. Video Info
+                info = get_video_info(abs_video_path)
+                video.fps = info["fps"]
+                video.total_frames = info["total_frames"]
+                video.duration = info["duration"]
+                video.width = info["width"]
+                video.height = info["height"]
+
+                # 2. Setup OpenCV Reader & VideoWriter for overlay
+                cap = cv2.VideoCapture(abs_video_path)
+                overlay_filename = f"overlay_{video_id}.mp4"
+                overlay_rel_path = os.path.join("processed", overlay_filename)
+                overlay_abs_path = os.path.join(settings.MEDIA_DIR, overlay_rel_path)
+
+                fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                writer = cv2.VideoWriter(
+                    overlay_abs_path,
+                    fourcc,
+                    info["fps"] if info["fps"] > 0 else 30.0,
+                    (info["width"], info["height"])
+                )
+
+                pose_extractor = PoseExtractor()
+                frame_data_list = []
+                time_series_angles = []
+
+                frame_idx = 0
+                while cap.isOpened():
+                    ret, frame_bgr = cap.read()
+                    if not ret or frame_bgr is None:
+                        break
+
+                    frame_idx += 1
+                    timestamp_sec = round(frame_idx / (info["fps"] if info["fps"] > 0 else 30.0), 3)
+
+                    # Extract Pose
+                    pose_result = pose_extractor.process_frame(frame_bgr)
+                    if pose_result:
+                        landmarks_2d = pose_result["landmarks_2d"]
+                        landmarks_3d = pose_result["landmarks_3d"]
+
+                        # Calculate Angles
+                        angles = AngleCalculator.compute_joint_angles(landmarks_3d)
+
+                        frame_entry = {
+                            "frame": frame_idx,
+                            "timestamp_sec": timestamp_sec,
+                            "angles": angles,
+                            "landmarks_2d": landmarks_2d
+                        }
+                        frame_data_list.append(frame_entry)
+
+                        time_series_entry = {
+                            "frame": frame_idx,
+                            "timestamp_sec": timestamp_sec,
+                            **angles
+                        }
+                        time_series_angles.append(time_series_entry)
+
+                        # Render Pose Overlay Frame
+                        overlay_frame = PoseVisualizer.draw_pose_overlay(
+                            frame=frame_bgr,
+                            landmarks_2d=landmarks_2d,
+                            angles=angles,
+                            frame_idx=frame_idx,
+                            total_frames=info["total_frames"],
+                            fps=info["fps"]
+                        )
+                        writer.write(overlay_frame)
+                    else:
+                        # Write original frame if no pose detected
+                        writer.write(frame_bgr)
+
+                cap.release()
+                writer.release()
+                pose_extractor.close()
+
+                # Re-encode overlay with FFmpeg if available for web browser compatibility
+                temp_converted = overlay_abs_path + ".web.mp4"
+                if convert_video_to_mp4(overlay_abs_path, temp_converted):
+                    os.replace(temp_converted, overlay_abs_path)
+
+                # 3. Calculate Movement Analytics & Scores
+                analytics = MovementAnalytics.calculate_metrics(frame_data_list)
+
+                # 4. Generate JSON Report
+                video_meta = {
+                    "video_id": video_id,
+                    "filename": video.original_filename,
+                    "duration_sec": video.duration,
+                    "total_frames": video.total_frames,
+                    "fps": video.fps,
+                    "resolution": f"{video.width}x{video.height}"
+                }
+                # Extract representative keyframe landmark positions
+                rep_idx = len(frame_data_list) // 2 if frame_data_list else 0
+                representative_landmarks = frame_data_list[rep_idx].get("landmarks_2d", []) if frame_data_list else []
+
+                report_json = ReportGenerator.generate_report(
+                    video_meta,
+                    time_series_angles,
+                    analytics,
+                    landmark_positions=representative_landmarks
+                )
+
+                # 5. Save Analysis Report to DB
+                analysis = AnalysisReport(
+                    video_id=video_id,
+                    overlay_video_path=overlay_rel_path,
+                    stability_score=analytics["stability_score"],
+                    balance_score=analytics["balance_score"],
+                    symmetry_score=analytics["symmetry_score"],
+                    mobility_score=analytics["mobility_score"],
+                    overall_score=analytics["overall_score"],
+                    report_json=report_json
+                )
+                db.add(analysis)
+
+                video.status = "COMPLETED"
+                await db.commit()
+                logger.info(f"Successfully completed video analysis for video {video_id}")
+
+            except Exception as e:
+                logger.exception(f"Error processing video {video_id}: {str(e)}")
+                video.status = "FAILED"
+                video.error_message = str(e)
+                await db.commit()
+
+analysis_service = AnalysisService()

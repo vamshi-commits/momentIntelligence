@@ -1,0 +1,28 @@
+# Root .gitignore for Moment Intelligence
+
+# Python & Backend
+__pycache__/
+*.py[cod]
+backend/venv/
+backend/.venv/
+backend/*.db
+backend/media/uploads/*
+backend/media/processed/*
+!backend/media/uploads/.gitkeep
+!backend/media/processed/.gitkeep
+.pytest_cache/
+
+# Node.js & Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Environment Variables
+.env
+*.env.local
+
+# IDE & OS Files
+.vscode/
+.idea/
+.DS_Store
+*.swp
