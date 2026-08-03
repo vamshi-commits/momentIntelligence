@@ -13,11 +13,18 @@ from app.db.base import Base
 # pyrefly: ignore [missing-import]
 from app.api.v1.api import api_router
 
+# pyrefly: ignore [missing-import]
+from sqlalchemy import text  # type: ignore
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initialize DB tables on startup
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        try:
+            await conn.execute(text("ALTER TABLE videos ADD COLUMN movement_profile VARCHAR DEFAULT 'GENERAL'"))
+        except Exception:
+            pass
     yield
 
 app = FastAPI(
