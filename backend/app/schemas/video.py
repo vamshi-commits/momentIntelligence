@@ -13,6 +13,7 @@ class VideoResponse(BaseModel):
     file_path: str
     file_size_bytes: Optional[int] = None
     status: str
+    movement_profile: Optional[str] = "GENERAL"
     error_message: Optional[str] = None
     duration: Optional[float] = None
     fps: Optional[float] = None

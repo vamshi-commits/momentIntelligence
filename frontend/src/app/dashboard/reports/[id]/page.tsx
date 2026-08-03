@@ -9,6 +9,7 @@ import {
   Zap,
   Maximize2,
   FileJson,
+  FileText,
   CheckCircle,
   AlertCircle,
   Download,
@@ -20,6 +21,7 @@ import ScoreGauge from '@/components/score-gauge';
 import AngleChart from '@/components/angle-chart';
 import VideoOverlayPlayer from '@/components/video-overlay-player';
 import LandmarkInspector from '@/components/landmark-inspector';
+import { generateEnterprisePdfReport } from '@/lib/pdf-generator';
 
 export default function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
@@ -120,13 +122,24 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
             <span className="text-xs text-slate-400 font-semibold block">/ 100</span>
           </div>
 
-          <button
-            onClick={downloadJsonReport}
-            className="p-3 bg-slate-800 hover:bg-slate-700 text-emerald-400 rounded-2xl border border-slate-700 transition-all shadow-md"
-            title="Download JSON Report"
-          >
-            <Download className="w-5 h-5" />
-          </button>
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => generateEnterprisePdfReport(report)}
+              className="inline-flex items-center space-x-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-4 py-3 rounded-2xl font-bold text-xs transition-all shadow-lg shadow-emerald-500/20"
+              title="Download One-Click Enterprise PDF Report"
+            >
+              <FileText className="w-4 h-4" />
+              <span>Export PDF Report</span>
+            </button>
+
+            <button
+              onClick={downloadJsonReport}
+              className="p-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-2xl border border-slate-700 transition-all shadow-md"
+              title="Download JSON Data"
+            >
+              <FileJson className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
 

@@ -55,6 +55,13 @@ export default function Navbar() {
               </Link>
 
               <Link
+                href="/dashboard/compare"
+                className="text-sm font-medium text-slate-300 hover:text-cyan-400 transition-colors flex items-center space-x-1.5"
+              >
+                <span>Dual Compare</span>
+              </Link>
+
+              <Link
                 href="/dashboard/upload"
                 className="inline-flex items-center space-x-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-md shadow-emerald-500/20 hover:shadow-emerald-500/30"
               >

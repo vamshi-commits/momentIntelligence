@@ -15,6 +15,7 @@ class Video(Base):
     file_path = Column(String, nullable=False)
     file_size_bytes = Column(Integer, nullable=True)
     status = Column(String, default="PENDING")  # PENDING, PROCESSING, COMPLETED, FAILED
+    movement_profile = Column(String, default="GENERAL") # GENERAL, CRICKET, FITNESS_SQUAT, PHYSIOTHERAPY, INDUSTRIAL_SAFETY
     error_message = Column(Text, nullable=True)
     
     duration = Column(Float, nullable=True)

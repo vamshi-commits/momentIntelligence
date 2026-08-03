@@ -1,7 +1,7 @@
 import os
 from typing import List
 # pyrefly: ignore [missing-import]
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, BackgroundTasks, status  # type: ignore
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks, status  # type: ignore
 # pyrefly: ignore [missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession  # type: ignore
 # pyrefly: ignore [missing-import]
@@ -23,6 +23,7 @@ ALLOWED_EXTENSIONS = {".mp4", ".mov", ".avi"}
 async def upload_video(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    movement_profile: str = Form("GENERAL"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -43,7 +44,8 @@ async def upload_video(
         original_filename=file.filename,
         file_path=rel_path,
         file_size_bytes=file_size,
-        status="PENDING"
+        status="PENDING",
+        movement_profile=movement_profile
     )
     db.add(video)
     await db.commit()

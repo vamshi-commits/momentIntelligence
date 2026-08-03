@@ -3,14 +3,16 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Video as VideoIcon, Upload, ArrowRight, CheckCircle2, Clock, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Video as VideoIcon, Upload, ArrowRight, CheckCircle2, Clock, AlertTriangle, RefreshCw, Activity, TrendingUp } from 'lucide-react';
 import { Video } from '@/types';
 import { videoApi } from '@/lib/api';
+import TrendAnalytics from '@/components/trend-analytics';
 
 export default function DashboardPage() {
   const router = useRouter();
   const [videos, setVideos] = useState<Video[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'videos' | 'analytics'>('videos');
 
   const fetchVideos = async () => {
     try {
@@ -29,7 +31,6 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchVideos();
-    // Poll every 5 seconds to update processing status automatically
     const interval = setInterval(fetchVideos, 5000);
     return () => clearInterval(interval);
   }, []);
@@ -72,9 +73,9 @@ export default function DashboardPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
-          <h1 className="text-3xl font-bold text-white">Movement Analysis Dashboard</h1>
+          <h1 className="text-3xl font-black text-white tracking-tight">Movement Analysis Dashboard</h1>
           <p className="text-sm text-slate-400 mt-1">
-            View uploaded movement recordings, AI processing status, and biomechanical reports
+            View uploaded movement recordings, AI processing status, and historical progress trends
           </p>
         </div>
 
@@ -87,8 +88,37 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {/* Video Cards Grid */}
-      {loading ? (
+      {/* Navigation Tabs */}
+      <div className="flex items-center space-x-3 border-b border-slate-800 pb-2">
+        <button
+          onClick={() => setActiveTab('videos')}
+          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center space-x-2 ${
+            activeTab === 'videos'
+              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <VideoIcon className="w-4 h-4" />
+          <span>Uploaded Videos ({videos.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('analytics')}
+          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center space-x-2 ${
+            activeTab === 'analytics'
+              ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4" />
+          <span>Historical Progress & Trends</span>
+        </button>
+      </div>
+
+      {/* Main Tab View */}
+      {activeTab === 'analytics' ? (
+        <TrendAnalytics videos={videos} />
+      ) : loading ? (
         <div className="text-center py-12 text-slate-400">Loading videos...</div>
       ) : videos.length === 0 ? (
         <div className="glass-card p-12 rounded-3xl text-center space-y-4 max-w-lg mx-auto">
@@ -124,9 +154,9 @@ export default function DashboardPage() {
 
                 <div className="grid grid-cols-2 gap-2 text-xs text-slate-400 bg-slate-900/60 p-3 rounded-xl border border-slate-800">
                   <div>
-                    <span className="block text-slate-500">Duration</span>
+                    <span className="block text-slate-500">Profile / Duration</span>
                     <span className="font-semibold text-slate-200">
-                      {video.duration ? `${video.duration.toFixed(1)}s` : '--'}
+                      [{video.movement_profile || 'GENERAL'}] {video.duration ? `${video.duration.toFixed(1)}s` : '--'}
                     </span>
                   </div>
                   <div>

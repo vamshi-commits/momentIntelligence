@@ -19,6 +19,7 @@ export interface Video {
   file_path: string;
   file_size_bytes?: number;
   status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  movement_profile?: string;
   error_message?: string;
   duration?: number;
   fps?: number;
@@ -58,6 +59,7 @@ export interface JointStats {
 
 export interface ReportJson {
   summary: string;
+  movement_profile?: string;
   video_info: {
     video_id: string;
     filename: string;

@@ -175,7 +175,8 @@ class AnalysisService:
                     video_meta,
                     time_series_angles,
                     analytics,
-                    landmark_positions=representative_landmarks
+                    landmark_positions=representative_landmarks,
+                    movement_profile=getattr(video, "movement_profile", "GENERAL")
                 )
 
                 # 5. Save Analysis Report to DB

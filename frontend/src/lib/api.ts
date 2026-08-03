@@ -45,9 +45,10 @@ export const authApi = {
 };
 
 export const videoApi = {
-  uploadVideo: async (file: File): Promise<Video> => {
+  uploadVideo: async (file: File, movementProfile: string = 'GENERAL'): Promise<Video> => {
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('movement_profile', movementProfile);
     const response = await api.post('/videos/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
