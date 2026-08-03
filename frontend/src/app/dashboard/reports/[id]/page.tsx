@@ -204,6 +204,7 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
               originalVideoUrl={originalVideoUrl}
               overlayVideoUrl={overlayVideoUrl}
               title={reportJson.video_info.filename}
+              observations={reportJson.observations}
             />
 
             <AngleChart data={reportJson.time_series_angles || []} />
