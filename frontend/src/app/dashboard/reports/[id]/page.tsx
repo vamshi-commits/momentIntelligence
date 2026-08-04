@@ -21,6 +21,7 @@ import ScoreGauge from '@/components/score-gauge';
 import AngleChart from '@/components/angle-chart';
 import VideoOverlayPlayer from '@/components/video-overlay-player';
 import LandmarkInspector from '@/components/landmark-inspector';
+import AiCoachChat from '@/components/ai-coach-chat';
 import { generateEnterprisePdfReport } from '@/lib/pdf-generator';
 
 export default function ReportPage({ params }: { params: Promise<{ id: string }> }) {
@@ -72,9 +73,17 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
     );
   }
 
+  const getFullMediaUrl = (path?: string) => {
+    if (!path) return '';
+    const cleanPath = path.replace(/\\/g, '/');
+    if (cleanPath.startsWith('http://') || cleanPath.startsWith('https://')) return cleanPath;
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+    return cleanPath.startsWith('/') ? `${baseUrl}${cleanPath}` : `${baseUrl}/${cleanPath}`;
+  };
+
   const reportJson = report.report_json;
-  const originalVideoUrl = report.original_video_url || `/media/${reportJson.video_info.video_id}.mp4`;
-  const overlayVideoUrl = report.overlay_video_url || undefined;
+  const originalVideoUrl = getFullMediaUrl(report.original_video_url);
+  const overlayVideoUrl = getFullMediaUrl(report.overlay_video_url);
 
   const downloadJsonReport = () => {
     const blob = new Blob([JSON.stringify(reportJson, null, 2)], { type: 'application/json' });
@@ -242,6 +251,9 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
               </ul>
             </div>
           </div>
+
+          {/* Ask AI Movement Coach Assistant Panel */}
+          <AiCoachChat videoId={report.video_id} movementProfile={reportJson.movement_profile} />
 
           {/* 33 Body Landmark Position Inspector */}
           <LandmarkInspector landmarks={reportJson.landmark_positions} />

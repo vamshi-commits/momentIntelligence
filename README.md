@@ -4,6 +4,10 @@
 
 ---
 
+> 📄 **Complete Master Documentation**: For full API endpoint schemas, architecture diagrams, and feature descriptions, see **[PROJECT_MASTER_DOCUMENTATION.md](file:///d:/MomentIntelligence/PROJECT_MASTER_DOCUMENTATION.md)**.
+
+---
+
 ## 🌟 Key Features
 
 ### 1. 33 Body Landmark Pose Estimation & AI Kinematics

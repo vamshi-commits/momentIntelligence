@@ -55,6 +55,21 @@ export const videoApi = {
     return response.data;
   },
 
+  uploadMultiAngleVideos: async (
+    frontFile: File,
+    sideFile: File,
+    movementProfile: string = 'GENERAL'
+  ): Promise<{ front_video_id: string; side_video_id: string; message: string }> => {
+    const formData = new FormData();
+    formData.append('front_file', frontFile);
+    formData.append('side_file', sideFile);
+    formData.append('movement_profile', movementProfile);
+    const response = await api.post('/videos/upload-multi-angle', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return response.data;
+  },
+
   listVideos: async (): Promise<Video[]> => {
     const response = await api.get('/videos/');
     return response.data;
@@ -67,6 +82,11 @@ export const videoApi = {
 
   getAnalysisReport: async (videoId: string): Promise<AnalysisReportResponse> => {
     const response = await api.get(`/analysis/${videoId}/report`);
+    return response.data;
+  },
+
+  askAiCoach: async (videoId: string, message: string): Promise<{ reply: string; suggested_drills: string[] }> => {
+    const response = await api.post(`/analysis/${videoId}/chat`, { message });
     return response.data;
   },
 };

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Eye, Video as VideoIcon, Volume2, VolumeX, Mic, Settings, Play } from 'lucide-react';
+import { Eye, Video as VideoIcon, Volume2, VolumeX, Mic, Settings, Play, Pause, ChevronLeft, ChevronRight, Gauge } from 'lucide-react';
 
 interface VideoOverlayPlayerProps {
   originalVideoUrl: string;
@@ -20,6 +20,7 @@ export default function VideoOverlayPlayer({
     overlayVideoUrl ? 'overlay' : 'original'
   );
   const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [lastSpokenCue, setLastSpokenCue] = useState<string>('');
 
@@ -52,6 +53,40 @@ export default function VideoOverlayPlayer({
     }
   }, [selectedVoiceURI]);
 
+  // Handle Playback Speed & Video URL Changes
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.load();
+      if (playbackSpeed !== 1.0) {
+        videoRef.current.playbackRate = playbackSpeed;
+      }
+    }
+  }, [currentVideoUrl, playbackSpeed]);
+
+  const handleSpeedChange = (speed: number) => {
+    setPlaybackSpeed(speed);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = speed;
+    }
+  };
+
+  // Frame-by-Frame Scrubbing Controls (Step forward / backward 0.033s = ~1 frame at 30 FPS)
+  const stepFrame = (direction: 'prev' | 'next') => {
+    if (videoRef.current) {
+      videoRef.current.pause();
+      setIsPlaying(false);
+      const frameTime = 1 / 30; // 0.0333s per frame
+      if (direction === 'prev') {
+        videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - frameTime);
+      } else {
+        videoRef.current.currentTime = Math.min(
+          videoRef.current.duration || 0,
+          videoRef.current.currentTime + frameTime
+        );
+      }
+    }
+  };
+
   // Speak live audio coaching cue using Web Speech API
   const speakCue = (text: string) => {
     if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -81,20 +116,17 @@ export default function VideoOverlayPlayer({
 
       const currentTime = videoEl.currentTime;
 
-      // Cue 1: Start of video (0.5s)
       if (currentTime >= 0.5 && currentTime < 1.0 && !spokenSetRef.current.has('start')) {
         spokenSetRef.current.add('start');
         speakCue('Head position upright and stable.');
       }
 
-      // Cue 2: Midpoint / Peak moment (1.5s)
       if (currentTime >= 1.5 && currentTime < 2.0 && !spokenSetRef.current.has('peak')) {
         spokenSetRef.current.add('peak');
         const customObs = observations[0] || 'Right knee flexion optimal at 135 degrees.';
         speakCue(customObs);
       }
 
-      // Cue 3: End of movement (3.0s)
       if (currentTime >= 3.0 && currentTime < 3.5 && !spokenSetRef.current.has('end')) {
         spokenSetRef.current.add('end');
         const customRec = observations[1] || 'Adjust elbow extension during follow-through.';
@@ -238,6 +270,7 @@ export default function VideoOverlayPlayer({
       {/* Video Container */}
       <div className="relative bg-slate-950 aspect-video flex items-center justify-center group overflow-hidden">
         <video
+          key={currentVideoUrl}
           ref={videoRef}
           src={currentVideoUrl}
           controls
@@ -263,6 +296,51 @@ export default function VideoOverlayPlayer({
             </span>
           </div>
         )}
+      </div>
+
+      {/* Slow-Motion Speed & Frame-by-Frame Scrubbing Footer Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between px-6 py-3 bg-slate-950 border-t border-slate-800 text-xs text-slate-300 gap-3">
+        {/* Frame Scrubbing */}
+        <div className="flex items-center space-x-2">
+          <span className="text-slate-500 font-bold uppercase tracking-wider text-[10px]">Frame Control:</span>
+          <button
+            onClick={() => stepFrame('prev')}
+            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-lg flex items-center space-x-1 font-semibold transition-all"
+            title="Previous Frame (1/30s)"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            <span>Prev Frame</span>
+          </button>
+          <button
+            onClick={() => stepFrame('next')}
+            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-lg flex items-center space-x-1 font-semibold transition-all"
+            title="Next Frame (1/30s)"
+          >
+            <span>Next Frame</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Slow Motion Speed Controls */}
+        <div className="flex items-center space-x-2">
+          <span className="text-slate-500 font-bold uppercase tracking-wider text-[10px] flex items-center space-x-1">
+            <Gauge className="w-3 h-3 text-emerald-400" />
+            <span>Replay Speed:</span>
+          </span>
+          {[0.25, 0.5, 1.0].map((s) => (
+            <button
+              key={s}
+              onClick={() => handleSpeedChange(s)}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-all border ${
+                playbackSpeed === s
+                  ? 'bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/20'
+                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+              }`}
+            >
+              {s}x
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

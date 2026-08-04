@@ -62,6 +62,13 @@ export default function Navbar() {
               </Link>
 
               <Link
+                href="/dashboard/multi-angle"
+                className="text-sm font-medium text-slate-300 hover:text-cyan-400 transition-colors flex items-center space-x-1.5"
+              >
+                <span>Multi-Angle Fusion</span>
+              </Link>
+
+              <Link
                 href="/dashboard/live"
                 className="text-sm font-medium text-slate-300 hover:text-emerald-400 transition-colors flex items-center space-x-1.5"
               >

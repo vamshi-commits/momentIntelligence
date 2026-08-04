@@ -125,12 +125,18 @@ class AnalysisService:
                     if not ret or frame_bgr is None:
                         break
 
+                    last_frame_bgr = frame_bgr.copy()
+
                     frame_idx += 1
                     f_data = data_dict.get(frame_idx)
                     p_name = movement_phases[frame_idx - 1] if frame_idx - 1 < len(movement_phases) else "EXECUTION"
                     is_peak = (frame_idx == peak_frame_idx + 1)
 
                     if f_data:
+                        from app.ai.object_detector import YOLOObjectDetector
+                        detector = YOLOObjectDetector()
+                        detections = detector.detect_objects(frame_bgr, landmarks_2d=f_data.get("landmarks_2d"))
+
                         overlay_frame = PoseVisualizer.draw_pose_overlay(
                             frame=frame_bgr,
                             landmarks_2d=f_data["landmarks_2d"],
@@ -139,17 +145,33 @@ class AnalysisService:
                             total_frames=info["total_frames"],
                             fps=info["fps"],
                             phase_name=p_name,
-                            is_peak_frame=is_peak
+                            is_peak_frame=is_peak,
+                            detections=detections
                         )
 
-                        # If peak kinematic frame, hold for 25 frames (~0.85 sec freeze-frame pause effect)
+                        # Smooth 0.5x Slow-Motion Replay (Write each frame 2 times for half-speed slow-motion analysis)
                         if is_peak:
-                            for _ in range(25):
+                            for _ in range(45): # ~1.5s freeze pause hold
                                 writer.write(overlay_frame)
                         else:
                             writer.write(overlay_frame)
+                            writer.write(overlay_frame)
                     else:
                         writer.write(frame_bgr)
+                        writer.write(frame_bgr)
+
+                # Append 3-Second Correct Shot Guidance Model Replay at end of video (45 frames)
+                rep_idx = len(frame_data_list) // 2 if frame_data_list else 0
+                rep_landmarks = frame_data_list[rep_idx].get("landmarks_2d", []) if frame_data_list else []
+
+                if rep_landmarks and 'last_frame_bgr' in locals():
+                    guidance_frame = PoseVisualizer.draw_corrective_guidance_model(
+                        frame=last_frame_bgr,
+                        landmarks_2d=rep_landmarks,
+                        fps=info["fps"]
+                    )
+                    for _ in range(45):
+                        writer.write(guidance_frame)
 
                 cap.release()
                 writer.release()
