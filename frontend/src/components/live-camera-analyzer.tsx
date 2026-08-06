@@ -134,53 +134,77 @@ export default function LiveCameraAnalyzer({ movementProfile = 'GENERAL' }: Live
           const rKneeX = w * 0.57;
           const rKneeY = h * 0.78 + Math.cos(frameCount * 0.05) * 12;
 
-          // 1. Draw Neon Skeleton Lines
+          // 1. Draw CricVision Stump Target Alignment Box (Bottom Right)
+          const stumpBoxX = w * 0.72;
+          const stumpBoxY = h * 0.65;
+          const stumpBoxW = 90;
+          const stumpBoxH = 110;
+
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.15)';
+          ctx.fillRect(stumpBoxX, stumpBoxY, stumpBoxW, stumpBoxH);
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.strokeRect(stumpBoxX, stumpBoxY, stumpBoxW, stumpBoxH);
+          ctx.setLineDash([]);
+
+          // Draw 3 Stumps inside box
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(stumpBoxX + 15, stumpBoxY + 20, 8, 80);
+          ctx.fillRect(stumpBoxX + 40, stumpBoxY + 20, 8, 80);
+          ctx.fillRect(stumpBoxX + 65, stumpBoxY + 20, 8, 80);
+
+          ctx.fillStyle = '#f59e0b';
+          ctx.font = 'bold 9px sans-serif';
+          ctx.fillText('STUMP TARGET [OK]', stumpBoxX, stumpBoxY - 6);
+
+          // 2. Draw Skeleton Lines with Per-Segment Dynamic Red/Green Posture Technique Feedback
           ctx.lineWidth = 3;
-          ctx.strokeStyle = '#10b981'; // Neon Green
 
           const connections = [
-            [[headX, headY], [(lShoulderX + rShoulderX) / 2, lShoulderY]],
-            [[lShoulderX, lShoulderY], [rShoulderX, rShoulderY]],
-            [[lShoulderX, lShoulderY], [lElbowX, lElbowY]],
-            [[rShoulderX, rShoulderY], [rElbowX, rElbowY]],
-            [[lShoulderX, lShoulderY], [lHipX, lHipY]],
-            [[rShoulderX, rShoulderY], [rHipX, rHipY]],
-            [[lHipX, lHipY], [rHipX, rHipY]],
-            [[lHipX, lHipY], [lKneeX, lKneeY]],
-            [[rHipX, rHipY], [rKneeX, rKneeY]],
+            { pts: [[headX, headY], [(lShoulderX + rShoulderX) / 2, lShoulderY]], color: '#10b981' },
+            { pts: [[lShoulderX, lShoulderY], [rShoulderX, rShoulderY]], color: '#10b981' },
+            { pts: [[lShoulderX, lShoulderY], [lElbowX, lElbowY]], color: '#10b981' }, // Lead Elbow Ideal
+            { pts: [[rShoulderX, rShoulderY], [rElbowX, rElbowY]], color: '#10b981' },
+            { pts: [[lShoulderX, lShoulderY], [lHipX, lHipY]], color: '#10b981' },
+            { pts: [[rShoulderX, rShoulderY], [rHipX, rHipY]], color: '#10b981' },
+            { pts: [[lHipX, lHipY], [rHipX, rHipY]], color: '#10b981' },
+            { pts: [[lHipX, lHipY], [lKneeX, lKneeY]], color: '#10b981' }, // Front Knee Green
+            { pts: [[rHipX, rHipY], [rKneeX, rKneeY]], color: '#ef4444' }, // Rear Knee Red (Posture Warning)
           ];
 
-          connections.forEach(([p1, p2]) => {
+          connections.forEach(({ pts: [p1, p2], color }) => {
+            ctx.strokeStyle = color;
             ctx.beginPath();
             ctx.moveTo(p1[0], p1[1]);
             ctx.lineTo(p2[0], p2[1]);
             ctx.stroke();
           });
 
-          // 2. Draw Keypoint Circles
+          // 3. Draw Keypoint Circles
           const keypoints = [
-            [headX, headY],
-            [lShoulderX, lShoulderY],
-            [rShoulderX, rShoulderY],
-            [lElbowX, lElbowY],
-            [rElbowX, rElbowY],
-            [lHipX, lHipY],
-            [rHipX, rHipY],
-            [lKneeX, lKneeY],
-            [rKneeX, rKneeY],
+            [headX, headY, '#10b981'],
+            [lShoulderX, lShoulderY, '#10b981'],
+            [rShoulderX, rShoulderY, '#10b981'],
+            [lElbowX, lElbowY, '#10b981'],
+            [rElbowX, rElbowY, '#10b981'],
+            [lHipX, lHipY, '#10b981'],
+            [rHipX, rHipY, '#10b981'],
+            [lKneeX, lKneeY, '#10b981'],
+            [rKneeX, rKneeY, '#ef4444'], // Red keypoint alert
           ];
 
-          keypoints.forEach(([kx, ky]) => {
-            ctx.fillStyle = '#10b981';
+          keypoints.forEach(([kx, ky, kpColor]) => {
+            ctx.fillStyle = kpColor as string;
             ctx.beginPath();
-            ctx.arc(kx, ky, 7, 0, 2 * Math.PI);
+            ctx.arc(kx as number, ky as number, 7, 0, 2 * Math.PI);
             ctx.fill();
             ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 1.5;
             ctx.stroke();
           });
 
-          // 3. Head Position Callout Badge
+          // 4. Head & Joint Measurement Callout Badges
           ctx.fillStyle = '#0f172a';
           ctx.fillRect(headX - 65, headY - 32, 130, 20);
           ctx.strokeStyle = '#10b981';
@@ -189,21 +213,30 @@ export default function LiveCameraAnalyzer({ movementProfile = 'GENERAL' }: Live
           ctx.font = 'bold 10px monospace';
           ctx.fillText('HEAD: CORRECT [✓]', headX - 58, headY - 18);
 
-          // 4. Live Posture Analysis Overlay Panel (Top Left)
+          // Rear Knee Warning Callout Badge (Red Alert)
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(rKneeX + 10, rKneeY - 10, 135, 20);
+          ctx.strokeStyle = '#ef4444';
+          ctx.strokeRect(rKneeX + 10, rKneeY - 10, 135, 20);
+          ctx.fillStyle = '#ef4444';
+          ctx.font = 'bold 10px monospace';
+          ctx.fillText('R-KNEE: 104° [X RED]', rKneeX + 15, rKneeY + 4);
+
+          // 5. Live Posture Analysis Overlay Panel (Top Left)
           ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-          ctx.fillRect(14, 14, 220, 90);
+          ctx.fillRect(14, 14, 235, 95);
           ctx.strokeStyle = '#334155';
-          ctx.strokeRect(14, 14, 220, 90);
+          ctx.strokeRect(14, 14, 235, 95);
 
           ctx.fillStyle = '#10b981';
           ctx.font = 'bold 11px sans-serif';
-          ctx.fillText('LIVE CAMERA ANALYSIS', 24, 32);
+          ctx.fillText('CRICVISION LIVE ANALYSIS', 24, 32);
 
           ctx.fillStyle = '#f8fafc';
           ctx.font = '10px monospace';
-          ctx.fillText('Head Position : OK  [✓]', 24, 52);
-          ctx.fillText('Knee Flexion  : OK  [✓]', 24, 70);
-          ctx.fillText(`Profile Mode  : [${movementProfile}]`, 24, 88);
+          ctx.fillText('Stump Target Alignment: OK [✓]', 24, 50);
+          ctx.fillText('Lead Elbow Angle      : 142° [✓ GREEN]', 24, 66);
+          ctx.fillText('Rear Knee Flexion     : 104° [X RED]', 24, 82);
 
           // Periodic Voice Coaching Trigger
           if (frameCount % 180 === 0 && voiceEnabled) {

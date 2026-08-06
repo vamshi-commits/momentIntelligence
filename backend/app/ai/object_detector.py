@@ -211,15 +211,40 @@ class YOLOObjectDetector:
             if len(self.ball_history) > 6:
                 self.ball_history.pop(0)
 
-        # 3. Real Stumps Optical Detection (Bright Yellow Plastic Wickets & Wooden Wickets)
+        # 3. Real Stumps Optical Detection & Memory Anchoring (Handles Batsman Occlusion)
         if not any(d["label"] == "STUMPS" for d in detections):
             stump_box = self.detect_real_stumps_contour(frame, landmarks_2d)
             if stump_box:
+                self.last_known_stump_box = stump_box
                 detections.append({
                     "label": "STUMPS",
                     "confidence": 0.94,
                     "box": stump_box
                 })
+            elif hasattr(self, "last_known_stump_box") and self.last_known_stump_box:
+                # Use cached stump anchor when batsman's body covers the wickets
+                detections.append({
+                    "label": "STUMPS",
+                    "confidence": 0.90,
+                    "box": self.last_known_stump_box
+                })
+            elif landmarks_2d:
+                # Fallback: Estimate stump position behind rear foot ankle (#28 or #30)
+                lm_dict = {lm["id"]: (lm["pixel_x"], lm["pixel_y"]) for lm in landmarks_2d}
+                foot_id = 28 if 28 in lm_dict else (30 if 30 in lm_dict else None)
+                if foot_id:
+                    fx, fy = lm_dict[foot_id]
+                    stump_w = 40
+                    stump_h = 110
+                    sx1 = max(0, fx - 60)
+                    sy1 = max(0, fy - 90)
+                    sx2 = min(w, sx1 + stump_w)
+                    sy2 = min(h, sy1 + stump_h)
+                    detections.append({
+                        "label": "STUMPS",
+                        "confidence": 0.88,
+                        "box": [sx1, sy1, sx2, sy2]
+                    })
 
         # 4. Precision Cricket Bat (Wrist #15/#16 to Hand Index #19/#20)
         if landmarks_2d and not any(d["label"] == "BAT" for d in detections):

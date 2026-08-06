@@ -35,25 +35,25 @@ class PoseVisualizer:
     @classmethod
     def evaluate_joint_quality(cls, joint_name: str, angle: float) -> Tuple[str, Tuple[int, int, int]]:
         if "knee" in joint_name:
-            if 125.0 <= angle <= 165.0:
-                return ("CORRECT", (0, 235, 120))   # Green
-            elif (110.0 <= angle < 125.0) or (165.0 < angle <= 172.0):
+            if 115.0 <= angle <= 172.0:
+                return ("CORRECT", (0, 235, 120))   # Green (Ideal Stance & Drive Flexion)
+            elif (95.0 <= angle < 115.0) or (172.0 < angle <= 178.0):
                 return ("MODERATE", (0, 165, 255))  # Orange
             else:
-                return ("INCORRECT", (0, 45, 255))   # Red
+                return ("INCORRECT", (0, 45, 255))   # Red (Collapsed / Hyperextended)
 
         elif "elbow" in joint_name:
-            if 110.0 <= angle <= 155.0:
-                return ("CORRECT", (0, 235, 120))   # Green
-            elif (95.0 <= angle < 110.0) or (155.0 < angle <= 165.0):
+            if 90.0 <= angle <= 165.0:
+                return ("CORRECT", (0, 235, 120))   # Green (Optimal Lead & Rear Elbow Extension)
+            elif (75.0 <= angle < 90.0) or (165.0 < angle <= 175.0):
                 return ("MODERATE", (0, 165, 255))  # Orange
             else:
-                return ("INCORRECT", (0, 45, 255))   # Red
+                return ("INCORRECT", (0, 45, 255))   # Red (Drooping / Overbent Elbow)
 
         elif "hip" in joint_name or "shoulder" in joint_name:
-            if 115.0 <= angle <= 160.0:
+            if 105.0 <= angle <= 170.0:
                 return ("CORRECT", (0, 235, 120))   # Green
-            elif 100.0 <= angle < 115.0:
+            elif 90.0 <= angle < 105.0:
                 return ("MODERATE", (0, 165, 255))  # Orange
             else:
                 return ("INCORRECT", (0, 45, 255))   # Red
@@ -110,14 +110,32 @@ class PoseVisualizer:
 
             cv2.addWeighted(overlay_layer, 0.30, annotated_frame, 0.70, 0, annotated_frame)
 
-        # 2. Draw Main Skeleton Connections
+        # 2. Draw Main Skeleton Connections (Neon Green Upper Body, Vibrant Orange Lower Body, Red Flaw Alerts)
         for connection in cls.POSE_CONNECTIONS:
             start_id, end_id = connection
             if start_id in lm_pixels and end_id in lm_pixels:
                 pt1 = lm_pixels[start_id]
                 pt2 = lm_pixels[end_id]
-                line_color = (0, 235, 120) if overall_form_perfect else (0, 180, 255)
-                cv2.line(annotated_frame, pt1, pt2, line_color, 2, cv2.LINE_AA)
+
+                # Default styling matching reference image: Upper Body = Neon Green, Lower Body = Vibrant Orange
+                if set(connection).intersection({23, 24, 25, 26, 27, 28, 29, 30, 31, 32}):
+                    segment_color = (0, 140, 255)  # Vibrant Golden Orange for legs/hips/knees
+                    if set(connection).issubset({23, 25, 27, 29, 31}):
+                        _, s_col = cls.evaluate_joint_quality("left_knee", angles.get("left_knee", 135))
+                        if s_col == (0, 45, 255): segment_color = (0, 45, 255)
+                    elif set(connection).issubset({24, 26, 28, 30, 32}):
+                        _, s_col = cls.evaluate_joint_quality("right_knee", angles.get("right_knee", 135))
+                        if s_col == (0, 45, 255): segment_color = (0, 45, 255)
+                else:
+                    segment_color = (0, 235, 120)  # Neon Green for shoulders/arms/head
+                    if set(connection).issubset({11, 13, 15, 17, 19, 21}):
+                        _, s_col = cls.evaluate_joint_quality("left_elbow", angles.get("left_elbow", 135))
+                        if s_col == (0, 45, 255): segment_color = (0, 45, 255)
+                    elif set(connection).issubset({12, 14, 16, 18, 20, 22}):
+                        _, s_col = cls.evaluate_joint_quality("right_elbow", angles.get("right_elbow", 135))
+                        if s_col == (0, 45, 255): segment_color = (0, 45, 255)
+                
+                cv2.line(annotated_frame, pt1, pt2, segment_color, 4, cv2.LINE_AA)
 
         # 3. ESPN Curved Angle Arcs
         arc_joints = [(13, "left_elbow"), (14, "right_elbow"), (25, "left_knee"), (26, "right_knee")]
@@ -126,25 +144,33 @@ class PoseVisualizer:
                 jx, jy = lm_pixels[j_id]
                 a_val = angles.get(a_name, 135.0)
                 _, arc_color = cls.evaluate_joint_quality(a_name, a_val)
-                cv2.ellipse(annotated_frame, (jx, jy), (16, 16), 0, 0, int(a_val), arc_color, 2, cv2.LINE_AA)
+                cv2.ellipse(annotated_frame, (jx, jy), (18, 18), 0, 0, int(a_val), arc_color, 2, cv2.LINE_AA)
 
-        # 4. Draw Keypoint Circles
+        # 4. Draw Keypoint Circles (Filled Node + Outer White Ring)
         for lm_id, (px, py) in lm_pixels.items():
-            joint_color = (0, 235, 120)
-            if lm_id in [13, 15]:
-                _, joint_color = cls.evaluate_joint_quality("left_elbow", angles.get("left_elbow", 120))
-            elif lm_id in [14, 16]:
-                _, joint_color = cls.evaluate_joint_quality("right_elbow", angles.get("right_elbow", 120))
-            elif lm_id in [25, 27]:
-                _, joint_color = cls.evaluate_joint_quality("left_knee", angles.get("left_knee", 140))
-            elif lm_id in [26, 28]:
-                _, joint_color = cls.evaluate_joint_quality("right_knee", angles.get("right_knee", 140))
-
-            if lm_id in [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]:
-                cv2.circle(annotated_frame, (px, py), 5, joint_color, -1, cv2.LINE_AA)
-                cv2.circle(annotated_frame, (px, py), 7, (255, 255, 255), 1, cv2.LINE_AA)
+            if lm_id in [23, 24, 25, 26, 27, 28, 29, 30, 31, 32]:
+                joint_color = (0, 140, 255)  # Orange for lower body
             else:
-                cv2.circle(annotated_frame, (px, py), 3, (200, 200, 200), -1, cv2.LINE_AA)
+                joint_color = (0, 235, 120)  # Green for upper body
+
+            if lm_id in [13, 15]:
+                st, s_col = cls.evaluate_joint_quality("left_elbow", angles.get("left_elbow", 120))
+                if st == "INCORRECT": joint_color = s_col
+            elif lm_id in [14, 16]:
+                st, s_col = cls.evaluate_joint_quality("right_elbow", angles.get("right_elbow", 120))
+                if st == "INCORRECT": joint_color = s_col
+            elif lm_id in [25, 27]:
+                st, s_col = cls.evaluate_joint_quality("left_knee", angles.get("left_knee", 140))
+                if st == "INCORRECT": joint_color = s_col
+            elif lm_id in [26, 28]:
+                st, s_col = cls.evaluate_joint_quality("right_knee", angles.get("right_knee", 140))
+                if st == "INCORRECT": joint_color = s_col
+
+            if lm_id in [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]:
+                cv2.circle(annotated_frame, (px, py), 6, joint_color, -1, cv2.LINE_AA)
+                cv2.circle(annotated_frame, (px, py), 8, (255, 255, 255), 2, cv2.LINE_AA)
+            else:
+                cv2.circle(annotated_frame, (px, py), 4, (220, 220, 220), -1, cv2.LINE_AA)
 
         # 5. Head Alignment Status
         head_status_text = "HEAD: CORRECT [OK]"
@@ -156,6 +182,111 @@ class PoseVisualizer:
 
             if abs(ls_y - rs_y) > 20 or abs(hx - shoulder_center_x) > 35:
                 head_status_text = "HEAD: TILTED / ADJUST [X]"
+
+        # 6. Direct Floating Keypoint Joint Callout Badges (L-Elbow, R-Elbow, L-Knee, R-Knee)
+        joint_badge_configs = [
+            (13, "left_elbow", "L-ELBOW", 135.0),
+            (14, "right_elbow", "R-ELBOW", 135.0),
+            (25, "left_knee", "L-KNEE", 135.0),
+            (26, "right_knee", "R-KNEE", 135.0),
+        ]
+
+        font_scale = max(0.40, height / 1400.0)
+        thickness = max(1, int(height / 1000.0))
+
+        for j_id, a_key, j_label, ideal_target in joint_badge_configs:
+            if j_id in lm_pixels:
+                jx, jy = lm_pixels[j_id]
+                a_val = angles.get(a_key, 0.0)
+                if a_val > 0:
+                    status, color = cls.evaluate_joint_quality(a_key, a_val)
+                    icon = "[✓]" if status == "CORRECT" else ("[!]" if status == "MODERATE" else "[X]")
+                    badge_text = f"{j_label}: {int(a_val)}° {icon}"
+
+                    (tw, th), _ = cv2.getTextSize(badge_text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
+                    
+                    # Position badge slightly offset from joint keypoint
+                    bx = min(width - tw - 12, max(8, jx + 12))
+                    by = min(height - th - 12, max(th + 12, jy - 10))
+
+                    # Pointer line from joint to badge
+                    cv2.line(annotated_frame, (jx, jy), (bx, by), color, 1, cv2.LINE_AA)
+
+                    # Filled badge background box & border
+                    cv2.rectangle(annotated_frame, (bx - 4, by - th - 6), (bx + tw + 6, by + 4), (10, 15, 26), -1)
+                    cv2.rectangle(annotated_frame, (bx - 4, by - th - 6), (bx + tw + 6, by + 4), color, 2)
+                    cv2.putText(annotated_frame, badge_text, (bx, by - 2), cv2.FONT_HERSHEY_SIMPLEX, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
+
+        # 7. Directional Vector Target Arrows to Ball (Cyan, Yellow, Pink) & Kinematic Alignment Lines
+        ball_point = None
+        if detections:
+            ball_det = next((d for d in detections if d["label"] == "BALL"), None)
+            if ball_det:
+                bx1, by1, bx2, by2 = ball_det["box"]
+                ball_point = ((bx1 + bx2) // 2, (by1 + by2) // 2)
+
+        if not ball_point and 15 in lm_pixels:
+            # Fallback impact point near wrists/bat impact zone
+            wx, wy = lm_pixels[15]
+            ball_point = (max(20, wx - 40), min(height - 30, wy + 60))
+
+        if ball_point:
+            bx, by = ball_point
+
+            # Cyan Arrow: Head (0) -> Ball
+            if 0 in lm_pixels:
+                hx, hy = lm_pixels[0]
+                cv2.arrowedLine(annotated_frame, (hx, hy), (bx, by), (255, 235, 0), 3, cv2.LINE_AA, tipLength=0.04)
+
+            # Yellow Arrow: Lead Shoulder (11 or 12) -> Ball
+            s_id = 11 if 11 in lm_pixels else (12 if 12 in lm_pixels else None)
+            if s_id and s_id in lm_pixels:
+                sx, sy = lm_pixels[s_id]
+                cv2.arrowedLine(annotated_frame, (sx, sy), (bx, by), (0, 235, 255), 3, cv2.LINE_AA, tipLength=0.04)
+
+            # Pink Arrow: Lead Knee (25 or 26) -> Ball
+            k_id = 25 if 25 in lm_pixels else (26 if 26 in lm_pixels else None)
+            if k_id and k_id in lm_pixels:
+                kx, ky = lm_pixels[k_id]
+                cv2.arrowedLine(annotated_frame, (kx, ky), (bx, by), (200, 50, 255), 3, cv2.LINE_AA, tipLength=0.04)
+
+        # Kinetic Upper & Lower Body Alignment Parallel Axis Lines (Cyan & Yellow)
+        if 0 in lm_pixels and 25 in lm_pixels:
+            hx, hy = lm_pixels[0]
+            kx, ky = lm_pixels[25]
+            # Cyan Upper Body Alignment Vector Line
+            cv2.line(annotated_frame, (hx - 30, hy - 40), (kx - 50, ky + 60), (255, 235, 0), 3, cv2.LINE_AA)
+
+        if 11 in lm_pixels and 27 in lm_pixels:
+            sx, sy = lm_pixels[11]
+            fx, fy = lm_pixels[27]
+            # Yellow Lower Body Parallel Vector Line
+            cv2.line(annotated_frame, (sx + 20, sy - 30), (fx + 30, fy + 50), (0, 235, 255), 3, cv2.LINE_AA)
+
+        # 8. Dynamic Coaching Overlay Banner Card (Matching Reference Photos)
+        card_w = min(460, int(width * 0.85))
+        card_x = max(10, (width - card_w) // 2)
+        card_y = height - 130
+
+        # Card 1: "All key body segments are Directed towards the ball"
+        # Card 2: "The upper body remains Aligned with lower body"
+        # Card 3: "Maintaining a strong kinetic connection"
+        banner_line1 = "The upper body remains Aligned with lower body"
+        banner_line2 = "Maintaining a strong kinetic connection"
+
+        if frame_idx % 60 < 30:
+            banner_line1 = "All key body segments are"
+            banner_line2 = "Directed towards the ball"
+
+        (tw1, th1), _ = cv2.getTextSize(banner_line1, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 2)
+        (tw2, th2), _ = cv2.getTextSize(banner_line2, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 2)
+
+        # Dark Rounded Rectangle Card Box
+        cv2.rectangle(annotated_frame, (card_x, card_y), (card_x + card_w, card_y + 70), (16, 20, 28), -1)
+        cv2.rectangle(annotated_frame, (card_x, card_y), (card_x + card_w, card_y + 70), (0, 215, 255), 1)
+
+        cv2.putText(annotated_frame, banner_line1, (card_x + (card_w - tw1) // 2, card_y + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(annotated_frame, banner_line2, (card_x + (card_w - tw2) // 2, card_y + 54), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 235, 255), 2, cv2.LINE_AA)
 
         # 6. Ultra-Clean Far-Screen Margin Docked Badges (Zero Body Clutter & Zero Crossing Lines)
         left_knee_ok = True

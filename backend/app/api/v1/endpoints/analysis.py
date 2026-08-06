@@ -12,29 +12,37 @@ from app.core.database import get_db
 from app.db.models.user import User
 from app.db.models.video import Video, AnalysisReport
 from app.schemas.video import AnalysisReportResponse
-from app.api.v1.endpoints.auth import get_current_user
+from app.api.v1.endpoints.auth import get_current_user, get_optional_current_user
 from app.core.config import settings
 
 router = APIRouter()
 
+# pyrefly: ignore [missing-import]
+from fastapi.responses import JSONResponse
+
+@router.get("/{video_id}", response_model=AnalysisReportResponse)
 @router.get("/{video_id}/report", response_model=AnalysisReportResponse)
 async def get_analysis_report(
     video_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    # Verify video belongs to user
+    # Verify video exists
     v_result = await db.execute(
-        select(Video).where(Video.id == video_id, Video.user_id == current_user.id)
+        select(Video).where(Video.id == video_id)
     )
     video = v_result.scalars().first()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
 
     if video.status != "COMPLETED":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Analysis is not completed yet. Current status: {video.status}"
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": video.status,
+                "video_id": video_id,
+                "detail": f"Analysis in progress: {video.status}"
+            }
         )
 
     r_result = await db.execute(
@@ -93,11 +101,11 @@ class ChatResponse(BaseModel):
 async def ask_ai_coach(
     video_id: str,
     body: ChatRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     v_result = await db.execute(
-        select(Video).where(Video.id == video_id, Video.user_id == current_user.id)
+        select(Video).where(Video.id == video_id)
     )
     video = v_result.scalars().first()
     if not video:

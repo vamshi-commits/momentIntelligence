@@ -76,8 +76,10 @@ class AnalysisService:
                 pose_extractor = PoseExtractor()
                 frame_data_list = []
                 time_series_angles = []
+                last_valid_landmarks = None
+                last_valid_angles = None
 
-                # Pass 1: Extract Pose Landmarks & Joint Angles per frame
+                # Pass 1: Extract Pose Landmarks & Joint Angles per frame (with Forward-Fill Interpolation)
                 frame_idx = 0
                 while cap.isOpened():
                     ret, frame_bgr = cap.read()
@@ -92,7 +94,17 @@ class AnalysisService:
                         landmarks_2d = pose_result["landmarks_2d"]
                         landmarks_3d = pose_result["landmarks_3d"]
                         angles = AngleCalculator.compute_joint_angles(landmarks_3d)
+                        last_valid_landmarks = landmarks_2d
+                        last_valid_angles = angles
+                    elif last_valid_landmarks and last_valid_angles:
+                        # Forward-fill missing motion blur frames to keep posture visualizer 100% continuous
+                        landmarks_2d = last_valid_landmarks
+                        angles = last_valid_angles
+                    else:
+                        landmarks_2d = None
+                        angles = None
 
+                    if landmarks_2d and angles:
                         frame_entry = {
                             "frame": frame_idx,
                             "timestamp_sec": timestamp_sec,
@@ -176,10 +188,20 @@ class AnalysisService:
                 cap.release()
                 writer.release()
 
-                # Re-encode overlay with FFmpeg if available for web browser compatibility
-                temp_converted = overlay_abs_path + ".web.mp4"
+                import time
+                time.sleep(0.3)
+
+                # Re-encode overlay with FFmpeg to H.264 (yuv420p / avc1) for mobile Android & web playback
+                temp_converted = overlay_abs_path + ".h264.mp4"
                 if convert_video_to_mp4(overlay_abs_path, temp_converted):
-                    os.replace(temp_converted, overlay_abs_path)
+                    for attempt in range(5):
+                        try:
+                            if os.path.exists(overlay_abs_path):
+                                os.remove(overlay_abs_path)
+                            os.rename(temp_converted, overlay_abs_path)
+                            break
+                        except Exception as err:
+                            time.sleep(0.3)
 
                 # 4. Generate JSON Report
                 video_meta = {

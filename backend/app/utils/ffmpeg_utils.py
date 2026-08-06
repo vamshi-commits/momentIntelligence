@@ -31,10 +31,12 @@ def get_video_info(video_path: str) -> Dict[str, Any]:
         "height": height
     }
 
+import time
+
 def convert_video_to_mp4(input_path: str, output_path: str) -> bool:
     """
-    Ensures web-compatible H.264 (avc1) MP4 video encoding for HTML5 browser playback.
-    Uses imageio_ffmpeg binary or system FFmpeg.
+    Ensures web & mobile compatible H.264 (avc1) MP4 video encoding for HTML5 & Android expo-av playback.
+    Uses imageio_ffmpeg binary or system FFmpeg with Windows file lock retries.
     """
     ffmpeg_exe = "ffmpeg"
     try:
@@ -58,5 +60,4 @@ def convert_video_to_mp4(input_path: str, output_path: str) -> bool:
             logger.error(f"FFmpeg conversion failed: {result.stderr}")
     except Exception as e:
         logger.error(f"Error during video conversion: {e}")
-
     return False

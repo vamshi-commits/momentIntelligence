@@ -11,7 +11,7 @@ from app.core.database import get_db, AsyncSessionLocal
 from app.db.models.user import User
 from app.db.models.video import Video
 from app.schemas.video import VideoResponse
-from app.api.v1.endpoints.auth import get_current_user
+from app.api.v1.endpoints.auth import get_current_user, get_optional_current_user
 from app.services.storage_service import storage_service
 from app.services.analysis_service import AnalysisService
 
@@ -24,7 +24,7 @@ async def upload_video(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     movement_profile: str = Form("GENERAL"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     ext = os.path.splitext(file.filename)[1].lower()
