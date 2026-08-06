@@ -91,11 +91,18 @@ class ReportGenerator:
         if not recommendations:
             recommendations.append("Maintain consistent dynamic warmup routines and progressive resistance training.")
 
+        from app.ai.shot_classifier import CricketShotClassifier
+        shot_class = CricketShotClassifier.classify_shot(time_series_angles)
+
+        if movement_profile == "CRICKET":
+            observations.append(f"SHOT CLASSIFIED: {shot_class['shot_type']} ({int(shot_class['confidence'] * 100)}% Confidence) | Kinetic Efficiency: {shot_class['kinetic_efficiency']}%.")
+
         report = {
             "summary": summary_text,
             "video_info": video_metadata,
             "movement_profile": movement_profile,
             "scores": scores,
+            "shot_classification": shot_class,
             "joint_statistics": stats,
             "observations": observations,
             "recommendations": recommendations,

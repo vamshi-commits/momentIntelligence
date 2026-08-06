@@ -69,6 +69,12 @@ export interface ReportJson {
     resolution: string;
   };
   scores: MovementScores;
+  shot_classification?: {
+    shot_type: string;
+    confidence: number;
+    kinetic_efficiency: number;
+    shot_flaw: string;
+  };
   joint_statistics: Record<string, JointStats>;
   observations: string[];
   recommendations: string[];

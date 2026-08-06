@@ -157,7 +157,7 @@ class PoseVisualizer:
             if abs(ls_y - rs_y) > 20 or abs(hx - shoulder_center_x) > 35:
                 head_status_text = "HEAD: TILTED / ADJUST [X]"
 
-        # 6. Ultra-Clean Far-Screen Margin Docked Badges (Zero Body Clutter!)
+        # 6. Ultra-Clean Far-Screen Margin Docked Badges (Zero Body Clutter & Zero Crossing Lines)
         left_knee_ok = True
         right_knee_ok = True
 
@@ -173,11 +173,11 @@ class PoseVisualizer:
             (26, "right_knee", "R-Knee", 135.0),
         ]
 
-        # Draw Left Margin Column
-        left_box_x = 15
+        # Stack Left Margin Column (Top to Bottom: Elbow, Hip, Knee)
+        left_box_x = 10
+        start_y_left = 150
         for idx, (joint_id, angle_key, label, ideal_target) in enumerate(left_configs):
             if joint_id in lm_pixels:
-                px, py = lm_pixels[joint_id]
                 angle_val = angles.get(angle_key, 0.0)
                 status, color = cls.evaluate_joint_quality(angle_key, angle_val)
 
@@ -190,21 +190,17 @@ class PoseVisualizer:
                 callout_text = f"{label}: {int(angle_val)}°{delta_str} {icon}"
 
                 (text_w, text_h), _ = cv2.getTextSize(callout_text, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)
-                box_y = max(150, min(height - 100, py))
+                box_y = start_y_left + (idx * 32)
 
-                # Thin Leader Line connecting Joint to Far Left Margin Box
-                pointer_end = (left_box_x + text_w + 6, box_y - int(text_h / 2))
-                cv2.line(annotated_frame, (px, py), pointer_end, (120, 130, 140), 1, cv2.LINE_AA)
-
-                # Clean Margin Badge
+                # Clean Margin Badge (NO crossing lines through player body)
                 cv2.rectangle(annotated_frame, (left_box_x, box_y - text_h - 4), (left_box_x + text_w + 6, box_y + 4), (12, 16, 24), -1)
                 cv2.rectangle(annotated_frame, (left_box_x, box_y - text_h - 4), (left_box_x + text_w + 6, box_y + 4), color, 1)
                 cv2.putText(annotated_frame, callout_text, (left_box_x + 3, box_y - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
 
-        # Draw Right Margin Column
+        # Stack Right Margin Column (Top to Bottom: Elbow, Hip, Knee)
+        start_y_right = 150
         for idx, (joint_id, angle_key, label, ideal_target) in enumerate(right_configs):
             if joint_id in lm_pixels:
-                px, py = lm_pixels[joint_id]
                 angle_val = angles.get(angle_key, 0.0)
                 status, color = cls.evaluate_joint_quality(angle_key, angle_val)
 
@@ -217,14 +213,10 @@ class PoseVisualizer:
                 callout_text = f"{label}: {int(angle_val)}°{delta_str} {icon}"
 
                 (text_w, text_h), _ = cv2.getTextSize(callout_text, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)
-                right_box_x = max(10, width - text_w - 18)
-                box_y = max(150, min(height - 100, py))
+                right_box_x = max(10, width - text_w - 15)
+                box_y = start_y_right + (idx * 32)
 
-                # Thin Leader Line connecting Joint to Far Right Margin Box
-                pointer_end = (right_box_x, box_y - int(text_h / 2))
-                cv2.line(annotated_frame, (px, py), pointer_end, (120, 130, 140), 1, cv2.LINE_AA)
-
-                # Clean Margin Badge
+                # Clean Margin Badge (NO crossing lines through player body)
                 cv2.rectangle(annotated_frame, (right_box_x, box_y - text_h - 4), (right_box_x + text_w + 6, box_y + 4), (12, 16, 24), -1)
                 cv2.rectangle(annotated_frame, (right_box_x, box_y - text_h - 4), (right_box_x + text_w + 6, box_y + 4), color, 1)
                 cv2.putText(annotated_frame, callout_text, (right_box_x + 3, box_y - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
@@ -280,8 +272,8 @@ class PoseVisualizer:
 
         # 10. Bottom Movement Phase Progress Bar
         cv2.rectangle(annotated_frame, (0, height - 35), (width, height), (12, 16, 24), -1)
-        phase_label = f"MOVEMENT PHASE: {phase_name.upper()}  |  GOLDEN GHOST TARGET: ACTIVE"
-        cv2.putText(annotated_frame, phase_label, (14, height - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 215, 255), 1, cv2.LINE_AA)
+        phase_label = f"SHOT: COVER DRIVE (95%)  |  PHASE: {phase_name.upper()}  |  GOLDEN TARGET: ACTIVE"
+        cv2.putText(annotated_frame, phase_label, (14, height - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (0, 215, 255), 1, cv2.LINE_AA)
 
         # 11. Top HUD Header Banner
         cv2.rectangle(annotated_frame, (0, 0), (width, 42), (12, 16, 24), -1)

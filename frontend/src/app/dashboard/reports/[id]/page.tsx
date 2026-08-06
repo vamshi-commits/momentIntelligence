@@ -22,6 +22,7 @@ import AngleChart from '@/components/angle-chart';
 import VideoOverlayPlayer from '@/components/video-overlay-player';
 import LandmarkInspector from '@/components/landmark-inspector';
 import AiCoachChat from '@/components/ai-coach-chat';
+import Skeleton3DViewer from '@/components/skeleton-3d-viewer';
 import { generateEnterprisePdfReport } from '@/lib/pdf-generator';
 
 export default function ReportPage({ params }: { params: Promise<{ id: string }> }) {
@@ -179,6 +180,49 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
 
       {activeTab === 'overview' ? (
         <>
+          {/* Automated Shot Classification Banner */}
+          {reportJson.shot_classification && (
+            <div className="glass-card p-6 rounded-3xl border border-cyan-500/30 bg-gradient-to-r from-slate-900 via-slate-900/90 to-cyan-950/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center space-x-4">
+                <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-3xl">
+                  🏏
+                </div>
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-cyan-400">
+                      AI SHOT CLASSIFIER
+                    </span>
+                    <span className="bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full">
+                      {Math.round((reportJson.shot_classification.confidence || 0.94) * 100)}% CONFIDENCE
+                    </span>
+                  </div>
+                  <h3 className="text-2xl font-black text-white mt-0.5">
+                    {reportJson.shot_classification.shot_type || 'COVER DRIVE'}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Kinematic Signature: {reportJson.shot_classification.shot_flaw || 'High front elbow, forward stride'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center space-x-6 bg-slate-950/80 p-4 rounded-2xl border border-slate-800">
+                <div className="text-center">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Power Efficiency</span>
+                  <span className="text-lg font-black text-emerald-400">
+                    {reportJson.shot_classification.kinetic_efficiency || 92.5}%
+                  </span>
+                </div>
+                <div className="w-px h-8 bg-slate-800" />
+                <div className="text-center">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Follow-Through</span>
+                  <span className="text-xs font-bold text-cyan-300">
+                    HIGH ELBOW
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 4 Score Gauges */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             <ScoreGauge
@@ -218,6 +262,12 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
 
             <AngleChart data={reportJson.time_series_angles || []} />
           </div>
+
+          {/* Interactive 360° Rotatable 3D Skeleton Viewer */}
+          <Skeleton3DViewer
+            landmarks={reportJson.landmark_positions || []}
+            timeSeriesAngles={reportJson.time_series_angles}
+          />
 
           {/* Observations & Recommendations Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">

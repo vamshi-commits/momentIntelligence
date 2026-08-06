@@ -82,8 +82,18 @@ class PoseExtractor:
                         "z": float(landmark.z),
                         "visibility": float(landmark.visibility)
                     })
-            else:
-                landmarks_3d = landmarks_2d
+            # EMA Keypoint Smoothing Filter (alpha = 0.75) to eliminate keypoint jitter
+            if hasattr(self, "prev_landmarks_2d") and self.prev_landmarks_2d and len(self.prev_landmarks_2d) == len(landmarks_2d):
+                alpha = 0.75
+                for i in range(len(landmarks_2d)):
+                    prev = self.prev_landmarks_2d[i]
+                    landmarks_2d[i]["x"] = alpha * landmarks_2d[i]["x"] + (1 - alpha) * prev["x"]
+                    landmarks_2d[i]["y"] = alpha * landmarks_2d[i]["y"] + (1 - alpha) * prev["y"]
+                    landmarks_2d[i]["z"] = alpha * landmarks_2d[i]["z"] + (1 - alpha) * prev["z"]
+                    landmarks_2d[i]["pixel_x"] = int(landmarks_2d[i]["x"] * width)
+                    landmarks_2d[i]["pixel_y"] = int(landmarks_2d[i]["y"] * height)
+
+            self.prev_landmarks_2d = landmarks_2d
 
             return {
                 "landmarks_2d": landmarks_2d,
