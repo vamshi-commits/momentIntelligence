@@ -1,12 +1,25 @@
 import axios from 'axios';
+import { Platform } from 'react-native';
 import { AnalysisReport } from '../types';
 
-// API Configuration (Computer Wi-Fi IP for Physical Mobile Device RMX2151)
-export const API_BASE_URL = 'http://192.168.31.60:8000/api/v1';
+// Set custom URL here if using Ngrok / LocalTunnel / Cloud server (e.g. 'https://your-ngrok-url.ngrok-free.app/api/v1')
+export const CUSTOM_API_URL: string | null = null;
+
+// Dynamic API Base URL resolution for Physical Mobile Devices vs Emulators vs Web
+const getDynamicApiUrl = (): string => {
+  if (CUSTOM_API_URL) return CUSTOM_API_URL;
+  if (Platform.OS === 'web') {
+    return 'http://localhost:8000/api/v1';
+  }
+  // For physical Android/iOS devices on same Wi-Fi network:
+  return 'http://192.168.31.60:8000/api/v1';
+};
+
+export const API_BASE_URL = getDynamicApiUrl();
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 45000,
+  timeout: 120000, // 2 minute timeout for video uploads & pose estimation
   headers: {
     'Content-Type': 'application/json',
   },
@@ -72,19 +85,25 @@ export const uploadVideoForAnalysis = async (
 
   formData.append('movement_profile', movementProfile);
 
-  const response = await apiClient.post('/videos/upload', formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data',
-    },
-    onUploadProgress: (progressEvent: any) => {
-      if (progressEvent.total && onProgress) {
-        const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-        onProgress(percent);
-      }
-    },
-  });
-
-  return response.data;
+  try {
+    const response = await apiClient.post('/videos/upload', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+      onUploadProgress: (progressEvent: any) => {
+        if (progressEvent.total && onProgress) {
+          const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          onProgress(percent);
+        }
+      },
+    });
+    return response.data;
+  } catch (error: any) {
+    if (error.code === 'ERR_NETWORK' || error.message?.includes('Network Error')) {
+      throw new Error(`Cannot connect to backend server at ${API_BASE_URL}.\n\nPlease verify:\n1. Backend is running (uvicorn app.main:app --port 8000)\n2. Phone and PC are on the same Wi-Fi network (IP: 192.168.31.60)\n3. Port 8000 is allowed through Windows Firewall.`);
+    }
+    throw error;
+  }
 };
 
 export const getAnalysisReport = async (videoId: string): Promise<AnalysisReport> => {
@@ -114,4 +133,30 @@ export const pollForAnalysisResult = async (
 export const askAiCoach = async (videoId: string, message: string): Promise<string> => {
   const response = await apiClient.post(`/analysis/${videoId}/chat`, { message });
   return response.data.response;
+};
+
+/**
+ * Upload a video, poll for analysis completion, and return overlay video URL.
+ */
+export const uploadAndGetOverlay = async (
+  videoUri: string,
+  movementProfile: string = 'CRICKET',
+  onProgress?: (percentage: number) => void,
+  maxAttempts: number = 30,
+  intervalMs: number = 1500
+): Promise<string> => {
+  // Step 1: upload video
+  const uploadResult = await uploadVideoForAnalysis(videoUri, movementProfile, onProgress);
+  const videoId = uploadResult.video_id ?? uploadResult.id;
+  if (!videoId) {
+    throw new Error('Video ID not returned from upload');
+  }
+  // Step 2: poll for report until overlay is ready
+  const report = await pollForAnalysisResult(videoId, maxAttempts, intervalMs);
+  // Step 3: derive overlay URL
+  const overlayPath = (report as any).overlay_video_url ?? (report as any).overlay_video_path;
+  if (!overlayPath) {
+    throw new Error('Overlay video not available in analysis report');
+  }
+  return overlayPath.startsWith('http') ? overlayPath : getOverlayVideoUrl(overlayPath);
 };

@@ -51,6 +51,15 @@ export const VideoAnalysisScreen: React.FC<VideoAnalysisScreenProps> = ({
 
   // Extract dynamic scores and shot metrics from API report
   const overallScore = report?.overall_score || report?.report_json?.scores?.overall_score || (isLoading ? 0 : 89);
+  const scores = {
+    stability: report?.stability_score || report?.report_json?.scores?.stability_score || 85,
+    balance: report?.balance_score || report?.report_json?.scores?.balance_score || 90,
+    symmetry: report?.symmetry_score || report?.report_json?.scores?.symmetry_score || 88,
+    mobility: report?.mobility_score || report?.report_json?.scores?.mobility_score || 92,
+  };
+  const observations = report?.report_json?.observations || [];
+  const recommendations = report?.report_json?.recommendations || [];
+
   const shotClassification = report?.report_json?.shot_classification;
   const shotType = shotClassification?.shot_type || (isLoading ? 'ANALYZING KINEMATICS...' : 'SHOT ANALYSIS COMPLETE');
   const flawSummary = shotClassification?.shot_flaw || report?.report_json?.summary || 'High front elbow posture and solid stance balance.';
@@ -191,6 +200,9 @@ export const VideoAnalysisScreen: React.FC<VideoAnalysisScreenProps> = ({
         overallScore={overallScore}
         shotType={shotType}
         flawSummary={flawSummary}
+        scores={scores}
+        observations={observations}
+        recommendations={recommendations}
       />
 
       {/* Fullscreen Video Overlay Modal */}

@@ -14,13 +14,24 @@ interface JointAngleMetricsCardProps {
   overallScore?: number;
   shotType?: string;
   flawSummary?: string;
+  scores?: {
+    stability: number;
+    balance: number;
+    symmetry: number;
+    mobility: number;
+  };
+  observations?: string[];
+  recommendations?: string[];
 }
 
 export const JointAngleMetricsCard: React.FC<JointAngleMetricsCardProps> = ({
   metrics,
   overallScore = 88.5,
   shotType = 'COVER DRIVE',
-  flawSummary = 'Keep front elbow higher through impact',
+  flawSummary = 'High front elbow posture and solid stance balance.',
+  scores = { stability: 85, balance: 90, symmetry: 88, mobility: 92 },
+  observations = [],
+  recommendations = [],
 }) => {
   const getStatusColor = (status: 'CORRECT' | 'MODERATE' | 'INCORRECT') => {
     switch (status) {
@@ -48,13 +59,70 @@ export const JointAngleMetricsCard: React.FC<JointAngleMetricsCardProps> = ({
         </View>
       </View>
 
+      {/* 4-Factor Movement Analytics Score Cards Grid */}
+      <Text style={styles.sectionTitle}>4-FACTOR MOVEMENT KINEMATIC SCORES</Text>
+      <View style={styles.scoresGrid}>
+        <View style={styles.scoreCard}>
+          <Text style={styles.scoreCardLabel}>STABILITY</Text>
+          <Text style={[styles.scoreCardVal, { color: scores.stability >= 80 ? '#10b981' : '#f59e0b' }]}>
+            {scores.stability.toFixed(0)}%
+          </Text>
+        </View>
+        <View style={styles.scoreCard}>
+          <Text style={styles.scoreCardLabel}>BALANCE</Text>
+          <Text style={[styles.scoreCardVal, { color: scores.balance >= 80 ? '#10b981' : '#f59e0b' }]}>
+            {scores.balance.toFixed(0)}%
+          </Text>
+        </View>
+        <View style={styles.scoreCard}>
+          <Text style={styles.scoreCardLabel}>SYMMETRY</Text>
+          <Text style={[styles.scoreCardVal, { color: scores.symmetry >= 80 ? '#10b981' : '#f59e0b' }]}>
+            {scores.symmetry.toFixed(0)}%
+          </Text>
+        </View>
+        <View style={styles.scoreCard}>
+          <Text style={styles.scoreCardLabel}>MOBILITY</Text>
+          <Text style={[styles.scoreCardVal, { color: scores.mobility >= 80 ? '#10b981' : '#f59e0b' }]}>
+            {scores.mobility.toFixed(0)}%
+          </Text>
+        </View>
+      </View>
+
       {/* Technique Flaw Alert Banner if needed */}
       {flawSummary ? (
         <View style={styles.flawBanner}>
-          <Text style={styles.flawTitle}>CORRECTIVE COACHING TIP:</Text>
+          <Text style={styles.flawTitle}>AI HUMAN COACH STANCE AUDIT & CORRECTION:</Text>
           <Text style={styles.flawText}>{flawSummary}</Text>
         </View>
       ) : null}
+
+      {/* Human Coach Practice Drills / Recommendations Box */}
+      <View style={styles.drillsContainer}>
+        <Text style={styles.drillsHeader}>RECOMMENDED AI COACH PRACTICE DRILLS:</Text>
+        {recommendations.length > 0 ? (
+          recommendations.map((rec, i) => (
+            <View key={i} style={styles.drillItem}>
+              <Text style={styles.drillBullet}>🏏</Text>
+              <Text style={styles.drillText}>{rec}</Text>
+            </View>
+          ))
+        ) : (
+          <>
+            <View style={styles.drillItem}>
+              <Text style={styles.drillBullet}>🏏</Text>
+              <Text style={styles.drillText}>
+                <Text style={styles.drillBold}>Tennis Ball Under Chin:</Text> Hold a tennis ball under chin during backlift and drop it at impact to lock head over ball.
+              </Text>
+            </View>
+            <View style={styles.drillItem}>
+              <Text style={styles.drillBullet}>🏏</Text>
+              <Text style={styles.drillText}>
+                <Text style={styles.drillBold}>Mirror Shadow Drives:</Text> Practice 20 shadow drives in front of mirror, holding lead elbow high towards mid-off.
+              </Text>
+            </View>
+          </>
+        )}
+      </View>
 
       {/* Metrics List */}
       <Text style={styles.sectionTitle}>JOINT KINEMATIC MEASUREMENTS</Text>
@@ -193,5 +261,65 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 9,
     fontWeight: 'bold',
+  },
+  drillsContainer: {
+    backgroundColor: '#1e293b',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+    borderLeftWidth: 3,
+    borderColor: '#38bdf8',
+  },
+  drillsHeader: {
+    color: '#38bdf8',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 0.5,
+    marginBottom: 8,
+  },
+  drillItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 6,
+  },
+  drillBullet: {
+    fontSize: 12,
+    marginRight: 6,
+  },
+  drillText: {
+    color: '#cbd5e1',
+    fontSize: 11,
+    flex: 1,
+    lineHeight: 16,
+  },
+  drillBold: {
+    color: '#ffffff',
+    fontWeight: 'bold',
+  },
+  scoresGrid: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  scoreCard: {
+    flex: 1,
+    backgroundColor: '#1e293b',
+    borderRadius: 8,
+    padding: 8,
+    alignItems: 'center',
+    marginHorizontal: 3,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  scoreCardLabel: {
+    color: '#94a3b8',
+    fontSize: 8,
+    fontWeight: 'bold',
+    letterSpacing: 0.5,
+  },
+  scoreCardVal: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    marginTop: 4,
   },
 });

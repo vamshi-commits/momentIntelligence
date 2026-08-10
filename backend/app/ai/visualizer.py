@@ -207,17 +207,8 @@ class PoseVisualizer:
                     
                     # Position badge slightly offset from joint keypoint
                     bx = min(width - tw - 12, max(8, jx + 12))
-                    by = min(height - th - 12, max(th + 12, jy - 10))
-
-                    # Pointer line from joint to badge
-                    cv2.line(annotated_frame, (jx, jy), (bx, by), color, 1, cv2.LINE_AA)
-
-                    # Filled badge background box & border
-                    cv2.rectangle(annotated_frame, (bx - 4, by - th - 6), (bx + tw + 6, by + 4), (10, 15, 26), -1)
-                    cv2.rectangle(annotated_frame, (bx - 4, by - th - 6), (bx + tw + 6, by + 4), color, 2)
-                    cv2.putText(annotated_frame, badge_text, (bx, by - 2), cv2.FONT_HERSHEY_SIMPLEX, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
-
-        # 7. Directional Vector Target Arrows to Ball (Cyan, Yellow, Pink) & Kinematic Alignment Lines
+        
+        # 7. Directional Vector Target Arrows to Ball (Cyan, Yellow, Pink)
         ball_point = None
         if detections:
             ball_det = next((d for d in detections if d["label"] == "BALL"), None)
@@ -225,20 +216,16 @@ class PoseVisualizer:
                 bx1, by1, bx2, by2 = ball_det["box"]
                 ball_point = ((bx1 + bx2) // 2, (by1 + by2) // 2)
 
-        if not ball_point and 15 in lm_pixels:
-            # Fallback impact point near wrists/bat impact zone
-            wx, wy = lm_pixels[15]
-            ball_point = (max(20, wx - 40), min(height - 30, wy + 60))
-
+        # Only draw target arrows if a ball is detected in the frame
         if ball_point:
             bx, by = ball_point
 
-            # Cyan Arrow: Head (0) -> Ball
+            # Yellow Arrow: Head (0) -> Ball
             if 0 in lm_pixels:
                 hx, hy = lm_pixels[0]
                 cv2.arrowedLine(annotated_frame, (hx, hy), (bx, by), (255, 235, 0), 3, cv2.LINE_AA, tipLength=0.04)
 
-            # Yellow Arrow: Lead Shoulder (11 or 12) -> Ball
+            # Cyan Arrow: Lead Shoulder (11 or 12) -> Ball
             s_id = 11 if 11 in lm_pixels else (12 if 12 in lm_pixels else None)
             if s_id and s_id in lm_pixels:
                 sx, sy = lm_pixels[s_id]
@@ -250,43 +237,10 @@ class PoseVisualizer:
                 kx, ky = lm_pixels[k_id]
                 cv2.arrowedLine(annotated_frame, (kx, ky), (bx, by), (200, 50, 255), 3, cv2.LINE_AA, tipLength=0.04)
 
-        # Kinetic Upper & Lower Body Alignment Parallel Axis Lines (Cyan & Yellow)
-        if 0 in lm_pixels and 25 in lm_pixels:
-            hx, hy = lm_pixels[0]
-            kx, ky = lm_pixels[25]
-            # Cyan Upper Body Alignment Vector Line
-            cv2.line(annotated_frame, (hx - 30, hy - 40), (kx - 50, ky + 60), (255, 235, 0), 3, cv2.LINE_AA)
+        # Clean high-precision visual overlay (No body clutter or off-screen vector lines)
 
-        if 11 in lm_pixels and 27 in lm_pixels:
-            sx, sy = lm_pixels[11]
-            fx, fy = lm_pixels[27]
-            # Yellow Lower Body Parallel Vector Line
-            cv2.line(annotated_frame, (sx + 20, sy - 30), (fx + 30, fy + 50), (0, 235, 255), 3, cv2.LINE_AA)
-
-        # 8. Dynamic Coaching Overlay Banner Card (Matching Reference Photos)
-        card_w = min(460, int(width * 0.85))
-        card_x = max(10, (width - card_w) // 2)
-        card_y = height - 130
-
-        # Card 1: "All key body segments are Directed towards the ball"
-        # Card 2: "The upper body remains Aligned with lower body"
-        # Card 3: "Maintaining a strong kinetic connection"
-        banner_line1 = "The upper body remains Aligned with lower body"
-        banner_line2 = "Maintaining a strong kinetic connection"
-
-        if frame_idx % 60 < 30:
-            banner_line1 = "All key body segments are"
-            banner_line2 = "Directed towards the ball"
-
-        (tw1, th1), _ = cv2.getTextSize(banner_line1, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 2)
-        (tw2, th2), _ = cv2.getTextSize(banner_line2, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 2)
-
-        # Dark Rounded Rectangle Card Box
-        cv2.rectangle(annotated_frame, (card_x, card_y), (card_x + card_w, card_y + 70), (16, 20, 28), -1)
-        cv2.rectangle(annotated_frame, (card_x, card_y), (card_x + card_w, card_y + 70), (0, 215, 255), 1)
-
-        cv2.putText(annotated_frame, banner_line1, (card_x + (card_w - tw1) // 2, card_y + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 2, cv2.LINE_AA)
-        cv2.putText(annotated_frame, banner_line2, (card_x + (card_w - tw2) // 2, card_y + 54), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 235, 255), 2, cv2.LINE_AA)
+        # Dynamic coaching overlay banner cards removed
+        # (Matching Reference Photos)
 
         # 6. Ultra-Clean Far-Screen Margin Docked Badges (Zero Body Clutter & Zero Crossing Lines)
         left_knee_ok = True
@@ -305,52 +259,7 @@ class PoseVisualizer:
         ]
 
         # Stack Left Margin Column (Top to Bottom: Elbow, Hip, Knee)
-        left_box_x = 10
-        start_y_left = 150
-        for idx, (joint_id, angle_key, label, ideal_target) in enumerate(left_configs):
-            if joint_id in lm_pixels:
-                angle_val = angles.get(angle_key, 0.0)
-                status, color = cls.evaluate_joint_quality(angle_key, angle_val)
-
-                if angle_key == "left_knee" and status == "INCORRECT":
-                    left_knee_ok = False
-
-                delta = int(ideal_target - angle_val)
-                delta_str = f"({'+' if delta > 0 else ''}{delta}°)" if delta != 0 else ""
-                icon = "[OK]" if status == "CORRECT" else ("[!]" if status == "MODERATE" else "[X]")
-                callout_text = f"{label}: {int(angle_val)}°{delta_str} {icon}"
-
-                (text_w, text_h), _ = cv2.getTextSize(callout_text, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)
-                box_y = start_y_left + (idx * 32)
-
-                # Clean Margin Badge (NO crossing lines through player body)
-                cv2.rectangle(annotated_frame, (left_box_x, box_y - text_h - 4), (left_box_x + text_w + 6, box_y + 4), (12, 16, 24), -1)
-                cv2.rectangle(annotated_frame, (left_box_x, box_y - text_h - 4), (left_box_x + text_w + 6, box_y + 4), color, 1)
-                cv2.putText(annotated_frame, callout_text, (left_box_x + 3, box_y - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
-
         # Stack Right Margin Column (Top to Bottom: Elbow, Hip, Knee)
-        start_y_right = 150
-        for idx, (joint_id, angle_key, label, ideal_target) in enumerate(right_configs):
-            if joint_id in lm_pixels:
-                angle_val = angles.get(angle_key, 0.0)
-                status, color = cls.evaluate_joint_quality(angle_key, angle_val)
-
-                if angle_key == "right_knee" and status == "INCORRECT":
-                    right_knee_ok = False
-
-                delta = int(ideal_target - angle_val)
-                delta_str = f"({'+' if delta > 0 else ''}{delta}°)" if delta != 0 else ""
-                icon = "[OK]" if status == "CORRECT" else ("[!]" if status == "MODERATE" else "[X]")
-                callout_text = f"{label}: {int(angle_val)}°{delta_str} {icon}"
-
-                (text_w, text_h), _ = cv2.getTextSize(callout_text, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)
-                right_box_x = max(10, width - text_w - 15)
-                box_y = start_y_right + (idx * 32)
-
-                # Clean Margin Badge (NO crossing lines through player body)
-                cv2.rectangle(annotated_frame, (right_box_x, box_y - text_h - 4), (right_box_x + text_w + 6, box_y + 4), (12, 16, 24), -1)
-                cv2.rectangle(annotated_frame, (right_box_x, box_y - text_h - 4), (right_box_x + text_w + 6, box_y + 4), color, 1)
-                cv2.putText(annotated_frame, callout_text, (right_box_x + 3, box_y - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
 
         # 7. Peak Flexion Zoom Callout Lens (When on peak frame)
         if is_peak_frame:
@@ -386,30 +295,11 @@ class PoseVisualizer:
         pro_txt = f"PRO MATCH: {pro_match}% (GOLDEN)"
         cv2.putText(annotated_frame, pro_txt, (traffic_x + 10, traffic_y + 36), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (0, 215, 255), 1, cv2.LINE_AA)
 
-        # 9. Live Posture Analysis Panel (Top Left)
-        panel_x, panel_y, panel_w, panel_h = 14, 50, 235, 95
-        cv2.rectangle(annotated_frame, (panel_x, panel_y), (panel_x + panel_w, panel_y + panel_h), (12, 16, 24), -1)
-        cv2.rectangle(annotated_frame, (panel_x, panel_y), (panel_x + panel_w, panel_y + panel_h), (35, 45, 60), 1)
+        # Live posture analysis panel text removed
 
-        cv2.putText(annotated_frame, "LIVE POSTURE ANALYSIS", (panel_x + 10, panel_y + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (0, 235, 120), 1, cv2.LINE_AA)
+        # 10. Bottom Movement Phase progress bar text removed
 
-        head_txt = "Head Position : OK [✓]" if "TILTED" not in head_status_text else "Head Position : TILTED [X]"
-        knee_txt = "Knee Movement: OK [✓]" if (left_knee_ok and right_knee_ok) else "Knee Movement: ADJUST [X]"
-        form_txt = "Overall Form  : PERFECT [✓]" if overall_form_perfect else "Overall Form  : ADJUST [X]"
-
-        cv2.putText(annotated_frame, head_txt, (panel_x + 10, panel_y + 38), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
-        cv2.putText(annotated_frame, knee_txt, (panel_x + 10, panel_y + 56), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
-        cv2.putText(annotated_frame, form_txt, (panel_x + 10, panel_y + 74), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
-
-        # 10. Bottom Movement Phase Progress Bar
-        cv2.rectangle(annotated_frame, (0, height - 35), (width, height), (12, 16, 24), -1)
-        phase_label = f"SHOT: COVER DRIVE (95%)  |  PHASE: {phase_name.upper()}  |  GOLDEN TARGET: ACTIVE"
-        cv2.putText(annotated_frame, phase_label, (14, height - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (0, 215, 255), 1, cv2.LINE_AA)
-
-        # 11. Top HUD Header Banner
-        cv2.rectangle(annotated_frame, (0, 0), (width, 42), (12, 16, 24), -1)
-        cv2.putText(annotated_frame, "MOMENT INTELLIGENCE AI", (14, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 235, 120), 2, cv2.LINE_AA)
-        cv2.putText(annotated_frame, f"FPS: {int(fps)}", (width - 80, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1, cv2.LINE_AA)
+        # 11. Top HUD header banner text removed
 
         return annotated_frame
 

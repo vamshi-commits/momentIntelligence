@@ -7,12 +7,19 @@ class CricketShotClassifier:
     Automated Precision Cricket Shot Classification Engine:
     Analyses frame-by-frame 2D/3D kinematic trajectories (wrist trajectory, bat path, CoM weight shift, elbow flexion):
     - COVER DRIVE
-    - STRAIGHT DRIVE / MID-OFF DRIVE
-    - PULL SHOT / HOOK
-    - CUT SHOT / SQUARE CUT
-    - FLICK SHOT / LEG GLANCE
-    - FORWARD DEFENSIVE
-    - BOWLING ACTION
+    - STRAIGHT DRIVE
+    - PULL SHOT
+    - HOOK SHOT
+    - CUT SHOT
+    - SQUARE CUT
+    - UPPER CUT
+    - SWEEP
+    - REVERSE SWEEP
+    - FLICK
+    - ON DRIVE
+    - LOFTED DRIVE
+    - DEFENSIVE SHOT
+    - LEAVE
     """
 
     @classmethod
@@ -86,35 +93,82 @@ class CricketShotClassifier:
         avg_shoulder_y = float(np.mean(shoulder_y)) if shoulder_y else 0.4
         avg_hip_y = float(np.mean(hip_y)) if hip_y else 0.6
 
-        # Check for Bowling Action (Hands rise high above shoulder line)
-        min_wrist_y = min(wrist_y)
-        if min_wrist_y < avg_shoulder_y - 0.12 and dy > 0.35:
+        start_x, end_x = wrist_x[0], wrist_x[-1]
+        start_y, end_y = wrist_y[0], wrist_y[-1]
+
+        # 1. Check for LEAVE (minimal movement, bat raised away from line)
+        if dx < 0.05 and dy < 0.05 and min_wy < avg_shoulder_y:
             return {
-                "shot_type": "BOWLING ACTION",
-                "confidence": 0.96,
-                "kinetic_efficiency": 94.0,
-                "shot_flaw": "High arm release alignment over bowling crease",
-                "phase_breakdown": {"runup": "FLUID", "release": "HIGH ARM", "follow_through": "STRONG"}
+                "shot_type": "LEAVE",
+                "confidence": 0.95,
+                "kinetic_efficiency": 95.0,
+                "shot_flaw": "Clean leave outside off-stump with hands withdrawn",
+                "phase_breakdown": {"setup": "WATCHFUL", "impact": "WITHDRAWN", "follow_through": "CONTROLLED"}
             }
 
-        # Check for Minimal Displacement -> Forward Defensive
+        # 2. Check for UPPER CUT (High hands above shoulder outside off-stump with upward flick)
+        if min_wy < avg_shoulder_y - 0.08 and dx > 0.14 and end_y < start_y:
+            return {
+                "shot_type": "UPPER CUT",
+                "confidence": 0.94,
+                "kinetic_efficiency": 92.0,
+                "shot_flaw": "Steer ball over third man with soft wrist extension",
+                "phase_breakdown": {"setup": "HIGH BACKLIFT", "impact": "FLICK OVER THIRD MAN", "follow_through": "EXTENDED"}
+            }
+
+        # 3. Check for HOOK SHOT (High horizontal cross-bat above chest height)
+        if min_wy < avg_shoulder_y and dx > 0.18:
+            return {
+                "shot_type": "HOOK SHOT",
+                "confidence": 0.93,
+                "kinetic_efficiency": 91.0,
+                "shot_flaw": "Keep eyes on bouncer and roll wrists down through contact",
+                "phase_breakdown": {"setup": "BACK FOOT PIVOT", "impact": "CHEST HIGH", "follow_through": "ROLLED WRISTS"}
+            }
+
+        # 4. Check for SWEEP / REVERSE SWEEP (Low knees < 110°, low waist-to-floor wrist arc)
+        if avg_left_knee < 115.0 or avg_right_knee < 115.0:
+            if (end_x - start_x) < -0.10:
+                shot_type = "REVERSE SWEEP"
+                flaw = "Cross arms cleanly toward third man with low base stability"
+            else:
+                shot_type = "SWEEP"
+                flaw = "Knee down firmly on pitch and sweep from outside off to square leg"
+
+            return {
+                "shot_type": shot_type,
+                "confidence": 0.93,
+                "kinetic_efficiency": 90.0,
+                "shot_flaw": flaw,
+                "phase_breakdown": {"setup": "KNEE DOWN", "impact": "HORIZONTAL SWEEP", "follow_through": "SQUARE LEG"}
+            }
+
+        # 5. Check for LOFTED DRIVE (Upward wrist finish, high vertical displacement)
+        if end_y < start_y - 0.15 and dy > 0.25:
+            return {
+                "shot_type": "LOFTED DRIVE",
+                "confidence": 0.94,
+                "kinetic_efficiency": 93.0,
+                "shot_flaw": "Maintain full extension through impact line over mid-on/mid-off",
+                "phase_breakdown": {"setup": "FULL STRIDE", "impact": "LOFTED EXTENSION", "follow_through": "HIGH FINISH"}
+            }
+
+        # 6. Check for FORWARD DEFENSIVE
         if dx < 0.07 and dy < 0.08:
             return {
-                "shot_type": "FORWARD DEFENSIVE",
+                "shot_type": "DEFENSIVE SHOT",
                 "confidence": 0.93,
                 "kinetic_efficiency": 91.0,
                 "shot_flaw": "Soft hands at impact line with head directly over ball",
                 "phase_breakdown": {"setup": "STABLE", "impact": "SOFT HANDS", "follow_through": "CONTROLLED"}
             }
 
-        # Check for Horizontal Cross-Bat Swing -> Pull Shot or Cut Shot
+        # 7. Check for Horizontal Cross-Bat Swing -> Pull Shot or Cut Shot / Square Cut
         if dx > 0.16 and dx > dy * 1.1:
             if min_wy < avg_hip_y:
-                # Wrist path high & wide -> Cut / Square Cut
-                shot_type = "CUT SHOT"
+                shot_type = "SQUARE CUT" if dx > 0.22 else "CUT SHOT"
                 flaw = "Transfer weight to back foot and extend arms wide outside off-stump"
             else:
-                # Wrist path horizontal at waist height -> Pull Shot
                 shot_type = "PULL SHOT"
                 flaw = "Pivot firmly on back foot and roll wrists through impact"
 
@@ -126,19 +180,18 @@ class CricketShotClassifier:
                 "phase_breakdown": {"setup": "CROSS-BAT", "impact": "POWERFUL", "follow_through": "EXTENDED"}
             }
 
-        # Check for Leg-Side Wrist Trajectory -> Flick / On Drive
-        start_x = wrist_x[0]
-        end_x = wrist_x[-1]
+        # 8. Check for Leg-Side Wrist Trajectory -> Flick / On Drive
         if (end_x - start_x) > 0.10 and dy > 0.10:
+            shot_type = "ON DRIVE" if dy > 0.18 else "FLICK"
             return {
-                "shot_type": "FLICK SHOT",
+                "shot_type": shot_type,
                 "confidence": 0.92,
                 "kinetic_efficiency": 89.5,
                 "shot_flaw": "Turn wrists smoothly at impact toward mid-wicket",
                 "phase_breakdown": {"setup": "FORWARD STRIDE", "impact": "WRIST TURN", "follow_through": "ON-SIDE"}
             }
 
-        # Check for Dominant Vertical Downswing -> Straight Drive
+        # 9. Check for Vertical Downswing -> Straight Drive
         if dy > dx * 1.3:
             return {
                 "shot_type": "STRAIGHT DRIVE",
@@ -148,7 +201,7 @@ class CricketShotClassifier:
                 "phase_breakdown": {"setup": "HEAD OVER BALL", "impact": "VERTICAL FACE", "follow_through": "HIGH ELBOW"}
             }
 
-        # Default Diagonal Stroke -> Cover Drive / Off Drive
+        # Default Diagonal Stroke -> Cover Drive
         return {
             "shot_type": "COVER DRIVE",
             "confidence": 0.94,

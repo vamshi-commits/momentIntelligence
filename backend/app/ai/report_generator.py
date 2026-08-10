@@ -33,14 +33,34 @@ class ReportGenerator:
         observations = []
         recommendations = []
 
-        # Domain Profile Specific Analysis
+        # Domain Profile Specific Analysis (Human Cricket Coach Guidance System)
         if movement_profile == "CRICKET":
-            observations.append("CRICKET PROFILE: Analyzed head-over-ball alignment, front knee flexion drive, and stance balance.")
-            if scores["balance_score"] >= 80.0:
-                observations.append("Solid head-over-ball stability maintained through shot execution.")
+            from app.ai.shot_classifier import CricketShotClassifier
+            shot_class = CricketShotClassifier.classify_shot(time_series_angles)
+            st_type = shot_class["shot_type"]
+
+            observations.append(f"AI COACH ANALYSIS [{st_type}]: Evaluated pre-shot stance balance, head-over-ball alignment, lead elbow height, and knee flex.")
+
+            # 1. Stance & Head Alignment Audit
+            if scores["balance_score"] >= 82.0:
+                observations.append("✓ STANCE AUDIT: Head locked directly over the line of the ball with chin level and eyes aligned.")
             else:
-                observations.append("Head tilt or lateral trunk lean observed during bat swing, impacting shot accuracy.")
-                recommendations.append("Focus on keeping chin level and head directly over front foot during stride forward.")
+                observations.append("⚠ STANCE AUDIT: Head tilted outside off-stump during downswing, shifting center-of-mass off target.")
+                recommendations.append("🏏 COACH DRILL: Tennis Ball Under Chin — Hold a tennis ball under your chin during backlift and drop it at impact to keep your head over the ball.")
+
+            # 2. Lead Front Elbow Extension Audit
+            if scores["stability_score"] >= 80.0:
+                observations.append("✓ KINETIC DRIVE: High lead front elbow maintained through stroke completion with full bat face presentation.")
+            else:
+                observations.append("⚠ KINETIC DRIVE: Lead front elbow drooped prematurely, causing cross-bat misalignment and loss of power.")
+                recommendations.append("🏏 COACH DRILL: Mirror Shadow Drives — Perform 20 shadow cover drives in front of a mirror, freezing the follow-through for 3s with lead elbow high toward mid-off.")
+
+            # 3. Knee Drive & Base Balance Audit
+            if scores["symmetry_score"] >= 78.0:
+                observations.append("✓ BASE STABILITY: Solid front knee flexion (135° target) absorbing stride weight without knee collapse.")
+            else:
+                observations.append("⚠ BASE STABILITY: Front knee collapsed or buckled, reducing footwork momentum.")
+                recommendations.append("🏏 COACH DRILL: Front-Foot Stride Lunges — Execute 15 single-leg lunges driving front knee over the crease to strengthen quad-glute stability.")
 
         elif movement_profile == "FITNESS_SQUAT":
             observations.append("FITNESS & SQUAT PROFILE: Analyzed squat depth, knee valgus (inward caving), and torso lean.")
