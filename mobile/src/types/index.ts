@@ -31,6 +31,16 @@ export interface ShotClassification {
   shot_flaw: string;
 }
 
+export interface ShotVerdict {
+  verdict: 'GOOD_SHOT' | 'AVERAGE_SHOT' | 'BAD_SHOT';
+  technique_score: number;
+  execution_score: number;
+  composite_score: number;
+  shot_direction_deg: number;
+  impact_frame: number;
+  reason: string;
+}
+
 export interface AnalysisReport {
   id: string;
   video_id: string;
@@ -53,6 +63,7 @@ export interface AnalysisReport {
       overall_score: number;
     };
     shot_classification?: ShotClassification;
+    shot_verdict?: ShotVerdict;
     time_series_angles?: any[];
     landmark_positions?: any[];
     observations: string[];

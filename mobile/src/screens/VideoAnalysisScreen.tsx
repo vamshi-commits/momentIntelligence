@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { StyleSheet, View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Modal } from 'react-native';
 import { Video, ResizeMode } from 'expo-av';
 import { JointAngleMetricsCard } from '../components/JointAngleMetricsCard';
+import { ShotVerdictCard } from '../components/ShotVerdictCard';
 import { getAnalysisReport, getOverlayVideoUrl } from '../services/api';
 import { AnalysisReport } from '../types';
 
@@ -193,6 +194,9 @@ export const VideoAnalysisScreen: React.FC<VideoAnalysisScreenProps> = ({
           ))}
         </View>
       </View>
+
+      {/* AI Coach Shot Verdict: Good/Average/Bad Shot + Estimated Shot Direction */}
+      <ShotVerdictCard verdict={report?.report_json?.shot_verdict} />
 
       {/* Joint Measurement & Posture Analysis Metrics Card */}
       <JointAngleMetricsCard

@@ -304,6 +304,118 @@ class PoseVisualizer:
         return annotated_frame
 
     @classmethod
+    def get_protractor_origin(
+        cls,
+        landmarks_2d: List[Dict[str, Any]],
+        frame_shape: Tuple[int, int, int]
+    ) -> Tuple[int, int]:
+        """Anchor point (batsman's feet) for the shot-direction protractor."""
+        height, width = frame_shape[0], frame_shape[1]
+        lm_pixels = {lm["id"]: (lm["pixel_x"], lm["pixel_y"]) for lm in landmarks_2d}
+
+        if 27 in lm_pixels and 28 in lm_pixels:
+            lx, ly = lm_pixels[27]
+            rx, ry = lm_pixels[28]
+            return ((lx + rx) // 2, (ly + ry) // 2)
+        if 23 in lm_pixels or 24 in lm_pixels:
+            hx, hy = lm_pixels.get(23) or lm_pixels.get(24)
+            return (hx, hy)
+        return (width // 2, height - 60)
+
+    @classmethod
+    def draw_shot_verdict_badge(
+        cls,
+        frame: np.ndarray,
+        verdict_data: Dict[str, Any]
+    ) -> np.ndarray:
+        """
+        Broadcast-style "AI Coach" verdict badge burned into the exact
+        bat-ball impact frame: GOOD SHOT / AVERAGE SHOT / BAD SHOT with the
+        composite technique score and a one-line coaching reason.
+        """
+        annotated_frame = frame.copy()
+        height, width, _ = annotated_frame.shape
+
+        palette = {
+            "GOOD_SHOT": ((0, 235, 120), "GOOD SHOT", "[OK]"),
+            "AVERAGE_SHOT": ((0, 165, 255), "AVERAGE SHOT", "[~]"),
+            "BAD_SHOT": ((0, 45, 255), "BAD SHOT", "[X]"),
+        }
+        color, label, icon = palette.get(verdict_data.get("verdict"), palette["AVERAGE_SHOT"])
+
+        banner_w = int(min(width - 40, max(320, width * 0.42)))
+        banner_h = 96
+        banner_x = (width - banner_w) // 2
+        banner_y = 22
+
+        overlay_layer = annotated_frame.copy()
+        cv2.rectangle(overlay_layer, (banner_x, banner_y), (banner_x + banner_w, banner_y + banner_h), (12, 16, 24), -1)
+        cv2.addWeighted(overlay_layer, 0.82, annotated_frame, 0.18, 0, annotated_frame)
+        cv2.rectangle(annotated_frame, (banner_x, banner_y), (banner_x + banner_w, banner_y + banner_h), color, 2, cv2.LINE_AA)
+
+        title_scale = max(0.55, width / 1300.0)
+        cv2.putText(annotated_frame, f"{icon} {label}", (banner_x + 16, banner_y + 36),
+                    cv2.FONT_HERSHEY_SIMPLEX, title_scale, color, 2, cv2.LINE_AA)
+
+        score_text = f"AI COACH SCORE: {verdict_data.get('technique_score', 0):.0f}/100"
+        cv2.putText(annotated_frame, score_text, (banner_x + 16, banner_y + 62),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+
+        reason_text = str(verdict_data.get("reason", ""))
+        if len(reason_text) > 58:
+            reason_text = reason_text[:55] + "..."
+        cv2.putText(annotated_frame, reason_text, (banner_x + 16, banner_y + 84),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.36, (200, 210, 220), 1, cv2.LINE_AA)
+
+        return annotated_frame
+
+    @classmethod
+    def draw_shot_direction_protractor(
+        cls,
+        frame: np.ndarray,
+        shot_direction_deg: float,
+        origin_px: Tuple[int, int]
+    ) -> np.ndarray:
+        """
+        Broadcast-style semicircle "wagon wheel" protractor anchored at the
+        batsman's feet, with a needle pointing at the estimated shot
+        direction (0-180 degrees). This is a proxy derived from the bat
+        swing-plane vector (and tracked ball position near impact when
+        available) — not a literal ball-landing measurement.
+        """
+        annotated_frame = frame.copy()
+        height, width, _ = annotated_frame.shape
+        ox, oy = origin_px
+        radius = int(min(width, height) * 0.22)
+
+        overlay_layer = annotated_frame.copy()
+        cv2.ellipse(overlay_layer, (ox, oy), (radius, radius), 0, 180, 360, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.addWeighted(overlay_layer, 0.55, annotated_frame, 0.45, 0, annotated_frame)
+
+        # Graduation ticks every 10 degrees across the semicircle
+        for deg in range(0, 181, 10):
+            theta = np.radians(180.0 - deg)
+            outer = (int(ox + radius * np.cos(theta)), int(oy - radius * np.sin(theta)))
+            inner = (int(ox + (radius - 10) * np.cos(theta)), int(oy - (radius - 10) * np.sin(theta)))
+            tick_color = (0, 215, 255) if deg % 30 == 0 else (140, 150, 160)
+            cv2.line(annotated_frame, inner, outer, tick_color, 1, cv2.LINE_AA)
+
+        # Needle pointing at the estimated shot direction
+        theta_needle = np.radians(180.0 - shot_direction_deg)
+        needle_tip = (int(ox + (radius - 6) * np.cos(theta_needle)), int(oy - (radius - 6) * np.sin(theta_needle)))
+        cv2.line(annotated_frame, (ox, oy), needle_tip, (0, 235, 120), 2, cv2.LINE_AA)
+        cv2.circle(annotated_frame, (ox, oy), 4, (255, 255, 255), -1, cv2.LINE_AA)
+
+        label = f"EST. SHOT DIRECTION: {int(round(shot_direction_deg))} deg"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)
+        label_y = min(height - 10, oy + 24)
+        lx = int(np.clip(ox - tw // 2, 8, max(8, width - tw - 8)))
+        cv2.rectangle(annotated_frame, (lx - 4, label_y - th - 6), (lx + tw + 4, label_y + 4), (12, 16, 24), -1)
+        cv2.putText(annotated_frame, label, (lx, label_y), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 235, 120), 1, cv2.LINE_AA)
+
+        return annotated_frame
+
+    @classmethod
     def draw_corrective_guidance_model(
         cls,
         frame: np.ndarray,

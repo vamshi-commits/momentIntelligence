@@ -18,7 +18,8 @@ class ReportGenerator:
         time_series_angles: List[Dict[str, Any]],
         analytics_result: Dict[str, Any],
         landmark_positions: Optional[List[Dict[str, Any]]] = None,
-        movement_profile: str = "GENERAL"
+        movement_profile: str = "GENERAL",
+        shot_verdict: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
 
         scores = {
@@ -117,12 +118,19 @@ class ReportGenerator:
         if movement_profile == "CRICKET":
             observations.append(f"SHOT CLASSIFIED: {shot_class['shot_type']} ({int(shot_class['confidence'] * 100)}% Confidence) | Kinetic Efficiency: {shot_class['kinetic_efficiency']}%.")
 
+            if shot_verdict:
+                verdict_label = str(shot_verdict.get("verdict", "")).replace("_", " ")
+                observations.append(
+                    f"AI COACH VERDICT: {verdict_label} (Composite Score: {shot_verdict.get('composite_score', 0)}/100) — {shot_verdict.get('reason', '')}"
+                )
+
         report = {
             "summary": summary_text,
             "video_info": video_metadata,
             "movement_profile": movement_profile,
             "scores": scores,
             "shot_classification": shot_class,
+            "shot_verdict": shot_verdict,
             "joint_statistics": stats,
             "observations": observations,
             "recommendations": recommendations,

@@ -1,6 +1,8 @@
 import os
 # pyrefly: ignore [missing-import]
 import cv2
+# pyrefly: ignore [missing-import]
+import numpy as np
 import json
 import logging
 import asyncio
@@ -18,6 +20,10 @@ from app.ai.movement_analytics import MovementAnalytics
 from app.ai.peak_detector import PeakMomentDetector
 from app.ai.report_generator import ReportGenerator
 from app.ai.visualizer import PoseVisualizer
+from app.ai.shot_segmenter import ShotSegmenter
+from app.ai.shot_classifier import CricketShotClassifier
+from app.ai.shot_verdict import ShotVerdictEngine
+from app.ai.object_detector import YOLOObjectDetector
 from app.utils.ffmpeg_utils import get_video_info, convert_video_to_mp4
 
 logger = logging.getLogger("analysis_service")
@@ -76,8 +82,10 @@ class AnalysisService:
                 pose_extractor = PoseExtractor()
                 frame_data_list = []
                 time_series_angles = []
+                frame_gray_diffs = []
                 last_valid_landmarks = None
                 last_valid_angles = None
+                prev_gray = None
 
                 # Pass 1: Extract Pose Landmarks & Joint Angles per frame (with Forward-Fill Interpolation)
                 frame_idx = 0
@@ -88,6 +96,11 @@ class AnalysisService:
 
                     frame_idx += 1
                     timestamp_sec = round(frame_idx / (info["fps"] if info["fps"] > 0 else 30.0), 3)
+
+                    # Cheap grayscale intensity diff (used later for swing-phase segmentation)
+                    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+                    frame_gray_diffs.append(0.0 if prev_gray is None else float(np.mean(cv2.absdiff(gray, prev_gray))))
+                    prev_gray = gray
 
                     pose_result = pose_extractor.process_frame(frame_bgr)
                     if pose_result:
@@ -126,11 +139,64 @@ class AnalysisService:
                 analytics = MovementAnalytics.calculate_metrics(frame_data_list)
                 movement_phases = analytics.get("movement_phases", [])
                 peak_frame_idx = analytics.get("peak_frame_idx", 0)
+                data_dict = {f["frame"]: f for f in frame_data_list}
+
+                # AI Coach Shot Verdict (CRICKET profile only): detect the exact
+                # bat-ball impact frame and judge the shot GOOD / AVERAGE / BAD
+                # from technique deviations + swing-plane execution consistency.
+                movement_profile = getattr(video, "movement_profile", "GENERAL")
+                shot_phases = None
+                shot_classification = None
+                impact_frame_idx = None
+                verdict_data = None
+
+                if movement_profile == "CRICKET" and frame_data_list:
+                    shot_phases = ShotSegmenter.segment_from_diffs(frame_gray_diffs)
+                    shot_classification = CricketShotClassifier.classify_shot(time_series_angles)
+
+                    # Lightweight ball tracking limited to the contact window (cheap
+                    # re-seek instead of tracking the ball across the whole clip)
+                    ball_positions_by_frame = {}
+                    try:
+                        contact_start, contact_end = shot_phases.get("contact", (0, 0))
+                        window_lo = max(0, contact_start - 3)
+                        window_hi = min(info["total_frames"] - 1, contact_end + 3)
+                        ball_detector = YOLOObjectDetector()
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, window_lo)
+                        for raw_idx in range(window_lo, window_hi + 1):
+                            ret_w, w_frame = cap.read()
+                            if not ret_w or w_frame is None:
+                                break
+                            frame_num = raw_idx + 1
+                            w_data = data_dict.get(frame_num)
+                            dets = ball_detector.detect_objects(
+                                w_frame,
+                                landmarks_2d=w_data.get("landmarks_2d") if w_data else None
+                            )
+                            ball_det = next((d for d in dets if d["label"] == "BALL"), None)
+                            if ball_det:
+                                bx1, by1, bx2, by2 = ball_det["box"]
+                                ball_positions_by_frame[frame_num] = ((bx1 + bx2) // 2, (by1 + by2) // 2)
+                    except Exception as ball_err:
+                        logger.warning(f"Ball tracking during impact-window scan skipped: {ball_err}")
+                        ball_positions_by_frame = {}
+
+                    impact_frame_idx = ShotSegmenter.detect_impact_frame(
+                        frame_data_list, shot_phases, ball_positions_by_frame
+                    )
+
+                    verdict_data = ShotVerdictEngine.evaluate(
+                        frame_data_list=frame_data_list,
+                        phases=shot_phases,
+                        impact_frame_idx=impact_frame_idx,
+                        shot_classification=shot_classification,
+                        analytics_scores=analytics,
+                        ball_positions_by_frame=ball_positions_by_frame,
+                    )
 
                 # Pass 2: Render Annotated Video Overlay & Save Snapshots
                 cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 frame_idx = 0
-                data_dict = {f["frame"]: f for f in frame_data_list}
 
                 while cap.isOpened():
                     ret, frame_bgr = cap.read()
@@ -143,6 +209,7 @@ class AnalysisService:
                     f_data = data_dict.get(frame_idx)
                     p_name = movement_phases[frame_idx - 1] if frame_idx - 1 < len(movement_phases) else "EXECUTION"
                     is_peak = (frame_idx == peak_frame_idx + 1)
+                    is_impact = (verdict_data is not None and frame_idx == impact_frame_idx)
 
                     if f_data:
                         from app.ai.object_detector import YOLOObjectDetector
@@ -161,8 +228,17 @@ class AnalysisService:
                             detections=detections
                         )
 
+                        # AI Coach Verdict Badge + Estimated Shot Direction Protractor,
+                        # burned in only on the exact bat-ball impact frame
+                        if is_impact:
+                            overlay_frame = PoseVisualizer.draw_shot_verdict_badge(overlay_frame, verdict_data)
+                            protractor_origin = PoseVisualizer.get_protractor_origin(f_data["landmarks_2d"], frame_bgr.shape)
+                            overlay_frame = PoseVisualizer.draw_shot_direction_protractor(
+                                overlay_frame, verdict_data["shot_direction_deg"], protractor_origin
+                            )
+
                         # Smooth 0.5x Slow-Motion Replay (Write each frame 2 times for half-speed slow-motion analysis)
-                        if is_peak:
+                        if is_peak or is_impact:
                             for _ in range(45): # ~1.5s freeze pause hold
                                 writer.write(overlay_frame)
                         else:
@@ -220,7 +296,8 @@ class AnalysisService:
                     time_series_angles,
                     analytics,
                     landmark_positions=representative_landmarks,
-                    movement_profile=getattr(video, "movement_profile", "GENERAL")
+                    movement_profile=movement_profile,
+                    shot_verdict=verdict_data
                 )
 
                 # 5. Save Analysis Report to DB
