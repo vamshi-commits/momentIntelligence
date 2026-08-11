@@ -14,6 +14,12 @@ const VERDICT_THEME: Record<string, { bg: string; text: string; border: string; 
   BAD_SHOT: { bg: 'rgba(239, 68, 68, 0.15)', text: '#ef4444', border: '#ef4444', label: 'BAD SHOT', icon: '✗' },
 };
 
+const CONFIDENCE_THEME: Record<string, { text: string; label: string }> = {
+  HIGH: { text: '#10b981', label: 'HIGH CONFIDENCE' },
+  MEDIUM: { text: '#f59e0b', label: 'MEDIUM CONFIDENCE' },
+  LOW: { text: '#ef4444', label: 'LOW CONFIDENCE' },
+};
+
 export const ShotVerdictCard: React.FC<ShotVerdictCardProps> = ({ verdict }) => {
   if (!verdict) {
     return null;
@@ -22,6 +28,8 @@ export const ShotVerdictCard: React.FC<ShotVerdictCardProps> = ({ verdict }) => 
   const theme = VERDICT_THEME[verdict.verdict] || VERDICT_THEME.AVERAGE_SHOT;
   const shotDirectionDeg = Math.max(0, Math.min(180, verdict.shot_direction_deg ?? 90));
   const needleRotation = 90 - shotDirectionDeg;
+  const confidence = verdict.verdict_confidence ? CONFIDENCE_THEME[verdict.verdict_confidence] : null;
+  const directionLabel = verdict.shot_direction_label;
 
   return (
     <View style={[styles.cardContainer, { borderColor: theme.border }]}>
@@ -41,6 +49,13 @@ export const ShotVerdictCard: React.FC<ShotVerdictCardProps> = ({ verdict }) => 
         </View>
       </View>
 
+      {confidence && (
+        <View style={styles.confidenceRow}>
+          <View style={[styles.confidenceDot, { backgroundColor: confidence.text }]} />
+          <Text style={[styles.confidenceText, { color: confidence.text }]}>{confidence.label}</Text>
+        </View>
+      )}
+
       {/* Reason Text */}
       <Text style={styles.reasonText}>{verdict.reason}</Text>
 
@@ -58,6 +73,11 @@ export const ShotVerdictCard: React.FC<ShotVerdictCardProps> = ({ verdict }) => 
 
       {/* Estimated Shot Direction Protractor */}
       <Text style={styles.protractorHeader}>ESTIMATED SHOT DIRECTION</Text>
+      {directionLabel && (
+        <Text style={[styles.directionHeadline, { color: theme.text }]}>
+          Played through {directionLabel}
+        </Text>
+      )}
       <View style={styles.protractorWrapper}>
         <View style={styles.protractorClip}>
           <View style={styles.protractorCircle} />
@@ -131,11 +151,34 @@ const styles = StyleSheet.create({
     fontSize: 7,
     fontWeight: 'bold',
   },
+  confidenceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  confidenceDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginRight: 6,
+  },
+  confidenceText: {
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 0.5,
+  },
   reasonText: {
     color: '#cbd5e1',
     fontSize: 12,
     marginTop: 10,
     lineHeight: 17,
+  },
+  directionHeadline: {
+    fontSize: 15,
+    fontWeight: 'bold',
+    textAlign: 'center',
+    marginTop: 6,
+    letterSpacing: 0.3,
   },
   subScoreRow: {
     flexDirection: 'row',

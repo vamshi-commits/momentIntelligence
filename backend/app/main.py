@@ -25,6 +25,10 @@ async def lifespan(app: FastAPI):
             await conn.execute(text("ALTER TABLE videos ADD COLUMN movement_profile VARCHAR DEFAULT 'GENERAL'"))
         except Exception:
             pass
+        try:
+            await conn.execute(text("ALTER TABLE videos ADD COLUMN batting_stance VARCHAR DEFAULT 'AUTO'"))
+        except Exception:
+            pass
     yield
 
 app = FastAPI(

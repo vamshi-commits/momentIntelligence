@@ -23,6 +23,7 @@ export const VideoAnalysisScreen: React.FC<VideoAnalysisScreenProps> = ({
   const [report, setReport] = useState<AnalysisReport | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [selectedShotIndex, setSelectedShotIndex] = useState<number>(0);
 
   // Fetch real AI Analysis Report from FastAPI backend (with polling until completed)
   useEffect(() => {
@@ -44,6 +45,10 @@ export const VideoAnalysisScreen: React.FC<VideoAnalysisScreenProps> = ({
     }
   }, [videoId, reportId]);
 
+  useEffect(() => {
+    setSelectedShotIndex(0);
+  }, [videoId, reportId]);
+
   // Determine active video source URL (prioritize backend processed OpenCV video URL with MediaPipe overlay)
   const rawOverlayPath = report?.overlay_video_url || report?.overlay_video_path;
   const processedVideoUrl = rawOverlayPath
@@ -60,6 +65,13 @@ export const VideoAnalysisScreen: React.FC<VideoAnalysisScreenProps> = ({
   };
   const observations = report?.report_json?.observations || [];
   const recommendations = report?.report_json?.recommendations || [];
+
+  // Multi-shot net-session support: fall back to the singular shot_verdict
+  // when only one (or zero) shots were detected.
+  const shots = report?.report_json?.shots && report.report_json.shots.length > 0
+    ? report.report_json.shots
+    : (report?.report_json?.shot_verdict ? [report.report_json.shot_verdict] : []);
+  const activeShotVerdict = shots[selectedShotIndex] || shots[0] || report?.report_json?.shot_verdict;
 
   const shotClassification = report?.report_json?.shot_classification;
   const shotType = shotClassification?.shot_type || (isLoading ? 'ANALYZING KINEMATICS...' : 'SHOT ANALYSIS COMPLETE');
@@ -195,8 +207,35 @@ export const VideoAnalysisScreen: React.FC<VideoAnalysisScreenProps> = ({
         </View>
       </View>
 
+      {/* Shot Selector Strip — shown for net-session videos with multiple deliveries */}
+      {shots.length > 1 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.shotSelectorStrip}
+          contentContainerStyle={styles.shotSelectorContent}
+        >
+          {shots.map((shot, idx) => {
+            const isActive = idx === selectedShotIndex;
+            const dotColor = shot.verdict === 'GOOD_SHOT' ? '#10b981' : shot.verdict === 'BAD_SHOT' ? '#ef4444' : '#f59e0b';
+            return (
+              <TouchableOpacity
+                key={idx}
+                style={[styles.shotPill, isActive && styles.shotPillActive]}
+                onPress={() => setSelectedShotIndex(idx)}
+              >
+                <View style={[styles.shotPillDot, { backgroundColor: dotColor }]} />
+                <Text style={[styles.shotPillText, isActive && styles.shotPillTextActive]}>
+                  SHOT {idx + 1}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      )}
+
       {/* AI Coach Shot Verdict: Good/Average/Bad Shot + Estimated Shot Direction */}
-      <ShotVerdictCard verdict={report?.report_json?.shot_verdict} />
+      <ShotVerdictCard verdict={activeShotVerdict} />
 
       {/* Joint Measurement & Posture Analysis Metrics Card */}
       <JointAngleMetricsCard
@@ -435,6 +474,41 @@ const styles = StyleSheet.create({
   fullscreenVideo: {
     flex: 1,
     width: '100%',
+  },
+  shotSelectorStrip: {
+    marginTop: 12,
+  },
+  shotSelectorContent: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  shotPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0f172a',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+  },
+  shotPillActive: {
+    backgroundColor: '#1e293b',
+    borderColor: '#38bdf8',
+  },
+  shotPillDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginRight: 6,
+  },
+  shotPillText: {
+    color: '#64748b',
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  shotPillTextActive: {
+    color: '#ffffff',
   },
   fullscreenControls: {
     flexDirection: 'row',

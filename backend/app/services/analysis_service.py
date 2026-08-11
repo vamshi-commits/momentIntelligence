@@ -122,7 +122,10 @@ class AnalysisService:
                             "frame": frame_idx,
                             "timestamp_sec": timestamp_sec,
                             "angles": angles,
-                            "landmarks_2d": landmarks_2d
+                            "landmarks_2d": landmarks_2d,
+                            # Distinguishes a real per-frame pose detection from a
+                            # forward-filled one, used to gauge verdict confidence.
+                            "pose_detected": bool(pose_result)
                         }
                         frame_data_list.append(frame_entry)
 
@@ -142,26 +145,26 @@ class AnalysisService:
                 data_dict = {f["frame"]: f for f in frame_data_list}
 
                 # AI Coach Shot Verdict (CRICKET profile only): detect the exact
-                # bat-ball impact frame and judge the shot GOOD / AVERAGE / BAD
+                # bat-ball impact frame(s) and judge each shot GOOD / AVERAGE / BAD
                 # from technique deviations + swing-plane execution consistency.
+                # Supports net-session videos with multiple deliveries — each
+                # detected contact peak is scored independently.
                 movement_profile = getattr(video, "movement_profile", "GENERAL")
+                batting_stance = getattr(video, "batting_stance", "AUTO") or "AUTO"
                 shot_phases = None
                 shot_classification = None
                 impact_frame_idx = None
                 verdict_data = None
+                shots_data = []
+                impact_frames_map = {}
 
-                if movement_profile == "CRICKET" and frame_data_list:
-                    shot_phases = ShotSegmenter.segment_from_diffs(frame_gray_diffs)
-                    shot_classification = CricketShotClassifier.classify_shot(time_series_angles)
-
-                    # Lightweight ball tracking limited to the contact window (cheap
-                    # re-seek instead of tracking the ball across the whole clip)
-                    ball_positions_by_frame = {}
+                def _track_objects_in_window(window_lo: int, window_hi: int):
+                    """Cheap re-seek ball + bat tracking scoped to a single shot's
+                    contact window (instead of tracking across the whole clip)."""
+                    ball_positions = {}
+                    bat_positions = {}
                     try:
-                        contact_start, contact_end = shot_phases.get("contact", (0, 0))
-                        window_lo = max(0, contact_start - 3)
-                        window_hi = min(info["total_frames"] - 1, contact_end + 3)
-                        ball_detector = YOLOObjectDetector()
+                        tracker = YOLOObjectDetector()
                         cap.set(cv2.CAP_PROP_POS_FRAMES, window_lo)
                         for raw_idx in range(window_lo, window_hi + 1):
                             ret_w, w_frame = cap.read()
@@ -169,30 +172,73 @@ class AnalysisService:
                                 break
                             frame_num = raw_idx + 1
                             w_data = data_dict.get(frame_num)
-                            dets = ball_detector.detect_objects(
+                            dets = tracker.detect_objects(
                                 w_frame,
                                 landmarks_2d=w_data.get("landmarks_2d") if w_data else None
                             )
                             ball_det = next((d for d in dets if d["label"] == "BALL"), None)
                             if ball_det:
                                 bx1, by1, bx2, by2 = ball_det["box"]
-                                ball_positions_by_frame[frame_num] = ((bx1 + bx2) // 2, (by1 + by2) // 2)
-                    except Exception as ball_err:
-                        logger.warning(f"Ball tracking during impact-window scan skipped: {ball_err}")
-                        ball_positions_by_frame = {}
+                                ball_positions[frame_num] = ((bx1 + bx2) // 2, (by1 + by2) // 2)
+                            bat_det = next((d for d in dets if d["label"] == "BAT"), None)
+                            if bat_det:
+                                tx1, ty1, tx2, ty2 = bat_det["box"]
+                                bat_positions[frame_num] = ((tx1 + tx2) // 2, (ty1 + ty2) // 2)
+                    except Exception as track_err:
+                        logger.warning(f"Object tracking during impact-window scan skipped: {track_err}")
+                    return ball_positions, bat_positions
 
-                    impact_frame_idx = ShotSegmenter.detect_impact_frame(
-                        frame_data_list, shot_phases, ball_positions_by_frame
-                    )
+                if movement_profile == "CRICKET" and frame_data_list:
+                    all_shot_phases = ShotSegmenter.segment_multiple(frame_gray_diffs)
 
-                    verdict_data = ShotVerdictEngine.evaluate(
-                        frame_data_list=frame_data_list,
-                        phases=shot_phases,
-                        impact_frame_idx=impact_frame_idx,
-                        shot_classification=shot_classification,
-                        analytics_scores=analytics,
-                        ball_positions_by_frame=ball_positions_by_frame,
-                    )
+                    for shot_phases_candidate in all_shot_phases:
+                        stance_start, _ = shot_phases_candidate.get("stance", (0, 0))
+                        _, followthrough_end = shot_phases_candidate.get("followthrough", (0, 0))
+                        window_lo_frame = max(1, stance_start)
+                        window_hi_frame = followthrough_end + 1
+
+                        shot_frame_data = [
+                            f for f in frame_data_list
+                            if window_lo_frame <= f["frame"] <= window_hi_frame
+                        ]
+                        if not shot_frame_data:
+                            continue
+
+                        shot_time_series = [
+                            {"frame": f["frame"], "timestamp_sec": f["timestamp_sec"], **f["angles"]}
+                            for f in shot_frame_data
+                        ]
+                        shot_classification_candidate = CricketShotClassifier.classify_shot(shot_time_series)
+
+                        contact_start, contact_end = shot_phases_candidate.get("contact", (0, 0))
+                        window_lo = max(0, contact_start - 3)
+                        window_hi = min(info["total_frames"] - 1, contact_end + 3)
+                        ball_positions_by_frame, bat_positions_by_frame = _track_objects_in_window(window_lo, window_hi)
+
+                        shot_impact_frame_idx = ShotSegmenter.detect_impact_frame(
+                            shot_frame_data, shot_phases_candidate, ball_positions_by_frame, bat_positions_by_frame
+                        )
+
+                        shot_verdict_data = ShotVerdictEngine.evaluate(
+                            frame_data_list=shot_frame_data,
+                            phases=shot_phases_candidate,
+                            impact_frame_idx=shot_impact_frame_idx,
+                            shot_classification=shot_classification_candidate,
+                            analytics_scores=analytics,
+                            ball_positions_by_frame=ball_positions_by_frame,
+                            batting_stance=batting_stance,
+                        )
+
+                        shots_data.append(shot_verdict_data)
+                        impact_frames_map[shot_impact_frame_idx] = shot_verdict_data
+
+                    if shots_data:
+                        # Keep the singular fields populated with the first/best
+                        # shot so anything reading the old single-shot shape works.
+                        verdict_data = shots_data[0]
+                        shot_phases = all_shot_phases[0] if all_shot_phases else None
+                        shot_classification = CricketShotClassifier.classify_shot(time_series_angles)
+                        impact_frame_idx = verdict_data["impact_frame"]
 
                 # Pass 2: Render Annotated Video Overlay & Save Snapshots
                 cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
@@ -209,10 +255,10 @@ class AnalysisService:
                     f_data = data_dict.get(frame_idx)
                     p_name = movement_phases[frame_idx - 1] if frame_idx - 1 < len(movement_phases) else "EXECUTION"
                     is_peak = (frame_idx == peak_frame_idx + 1)
-                    is_impact = (verdict_data is not None and frame_idx == impact_frame_idx)
+                    current_shot_verdict = impact_frames_map.get(frame_idx)
+                    is_impact = current_shot_verdict is not None
 
                     if f_data:
-                        from app.ai.object_detector import YOLOObjectDetector
                         detector = YOLOObjectDetector()
                         detections = detector.detect_objects(frame_bgr, landmarks_2d=f_data.get("landmarks_2d"))
 
@@ -229,12 +275,15 @@ class AnalysisService:
                         )
 
                         # AI Coach Verdict Badge + Estimated Shot Direction Protractor,
-                        # burned in only on the exact bat-ball impact frame
+                        # burned in on each detected shot's own bat-ball impact frame
                         if is_impact:
-                            overlay_frame = PoseVisualizer.draw_shot_verdict_badge(overlay_frame, verdict_data)
+                            overlay_frame = PoseVisualizer.draw_shot_verdict_badge(overlay_frame, current_shot_verdict)
                             protractor_origin = PoseVisualizer.get_protractor_origin(f_data["landmarks_2d"], frame_bgr.shape)
                             overlay_frame = PoseVisualizer.draw_shot_direction_protractor(
-                                overlay_frame, verdict_data["shot_direction_deg"], protractor_origin
+                                overlay_frame,
+                                current_shot_verdict["shot_direction_deg"],
+                                protractor_origin,
+                                current_shot_verdict.get("shot_direction_label"),
                             )
 
                         # Smooth 0.5x Slow-Motion Replay (Write each frame 2 times for half-speed slow-motion analysis)
@@ -297,7 +346,8 @@ class AnalysisService:
                     analytics,
                     landmark_positions=representative_landmarks,
                     movement_profile=movement_profile,
-                    shot_verdict=verdict_data
+                    shot_verdict=verdict_data,
+                    shots=shots_data
                 )
 
                 # 5. Save Analysis Report to DB

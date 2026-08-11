@@ -374,7 +374,8 @@ class PoseVisualizer:
         cls,
         frame: np.ndarray,
         shot_direction_deg: float,
-        origin_px: Tuple[int, int]
+        origin_px: Tuple[int, int],
+        direction_label: str = None
     ) -> np.ndarray:
         """
         Broadcast-style semicircle "wagon wheel" protractor anchored at the
@@ -406,7 +407,8 @@ class PoseVisualizer:
         cv2.line(annotated_frame, (ox, oy), needle_tip, (0, 235, 120), 2, cv2.LINE_AA)
         cv2.circle(annotated_frame, (ox, oy), 4, (255, 255, 255), -1, cv2.LINE_AA)
 
-        label = f"EST. SHOT DIRECTION: {int(round(shot_direction_deg))} deg"
+        zone_text = f"{direction_label} " if direction_label else ""
+        label = f"{zone_text}({int(round(shot_direction_deg))} deg)"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)
         label_y = min(height - 10, oy + 24)
         lx = int(np.clip(ox - tw // 2, 8, max(8, width - tw - 8)))

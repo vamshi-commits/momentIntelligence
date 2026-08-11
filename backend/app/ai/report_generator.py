@@ -19,7 +19,8 @@ class ReportGenerator:
         analytics_result: Dict[str, Any],
         landmark_positions: Optional[List[Dict[str, Any]]] = None,
         movement_profile: str = "GENERAL",
-        shot_verdict: Optional[Dict[str, Any]] = None
+        shot_verdict: Optional[Dict[str, Any]] = None,
+        shots: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
 
         scores = {
@@ -124,6 +125,12 @@ class ReportGenerator:
                     f"AI COACH VERDICT: {verdict_label} (Composite Score: {shot_verdict.get('composite_score', 0)}/100) — {shot_verdict.get('reason', '')}"
                 )
 
+            if shots and len(shots) > 1:
+                good_count = sum(1 for s in shots if s.get("verdict") == "GOOD_SHOT")
+                observations.append(
+                    f"MULTI-SHOT SESSION: {len(shots)} deliveries detected and scored individually ({good_count} GOOD SHOT)."
+                )
+
         report = {
             "summary": summary_text,
             "video_info": video_metadata,
@@ -131,6 +138,7 @@ class ReportGenerator:
             "scores": scores,
             "shot_classification": shot_class,
             "shot_verdict": shot_verdict,
+            "shots": shots or ([shot_verdict] if shot_verdict else []),
             "joint_statistics": stats,
             "observations": observations,
             "recommendations": recommendations,

@@ -5,14 +5,17 @@ interface PitchCreaseOverlayProps {
   zoomLevel: number;
   onZoomChange: (newZoom: number) => void;
   isCalibrated?: boolean;
+  statusText?: string;
 }
 
 export const PitchCreaseOverlay: React.FC<PitchCreaseOverlayProps> = ({
   zoomLevel = 1.0,
   onZoomChange,
-  isCalibrated = true,
+  isCalibrated = false,
+  statusText,
 }) => {
   const statusColor = isCalibrated ? '#10b981' : '#ef4444';
+  const pillText = statusText || (isCalibrated ? 'STUMP ALIGNED & CALIBRATED' : 'NO BATSMAN DETECTED');
 
   return (
     <View style={styles.container} pointerEvents="box-none">
@@ -33,13 +36,13 @@ export const PitchCreaseOverlay: React.FC<PitchCreaseOverlayProps> = ({
           <View style={styles.stumpPillar} />
         </View>
 
-        {/* CricVision Calibration Status Pill Banner */}
-        <View style={[styles.statusPill, { backgroundColor: '#10b981' }]}>
+        {/* CricVision Calibration Status Pill Banner — reflects real live pose detection */}
+        <View style={[styles.statusPill, { backgroundColor: statusColor }]}>
           <View style={styles.checkCircleIcon}>
-            <Text style={styles.checkIconText}>✓</Text>
+            <Text style={styles.checkIconText}>{isCalibrated ? '✓' : '!'}</Text>
           </View>
           <Text style={styles.statusPillText}>
-            STUMP ALIGNED & CALIBRATED
+            {pillText}
           </Text>
         </View>
       </View>

@@ -6,6 +6,7 @@ import numpy as np  # type: ignore
 from typing import Dict, List, Any, Tuple, Optional
 
 from .biomechanics import Biomechanics
+from .fielding_positions import get_fielding_position
 
 SHOT_LABEL_MAP = {
     "COVER DRIVE": "cover_drive",
@@ -107,10 +108,27 @@ class ShotVerdictEngine:
         return float(np.clip(96.0 - distance * 220.0, 35.0, 96.0))
 
     @staticmethod
-    def _infer_batting_orientation(landmarks: Optional[List[Dict[str, Any]]]) -> int:
+    def _infer_batting_orientation(
+        landmarks: Optional[List[Dict[str, Any]]],
+        batting_stance: str = "AUTO",
+    ) -> int:
         """+1 if lead foot sits to the image-right of the rear foot, else -1.
         Used to keep the 0-180 direction scale oriented consistently regardless
-        of which way the batsman faces the camera."""
+        of which way the batsman faces the camera.
+
+        When `batting_stance` is explicitly 'RIGHT' or 'LEFT' (user-provided at
+        upload time), it overrides the per-frame ankle-position guess with a
+        fixed convention (assumes filming from the bowler's end): RIGHT-handed
+        -> +1, LEFT-handed -> -1. This removes frame-to-frame guesswork for
+        users willing to specify their stance, while 'AUTO' keeps the existing
+        heuristic as a reasonable fallback.
+        """
+        stance = (batting_stance or "AUTO").upper()
+        if stance == "RIGHT":
+            return 1
+        if stance == "LEFT":
+            return -1
+
         if not landmarks:
             return 1
         lm_dict = {lm["id"]: lm for lm in landmarks}
@@ -119,6 +137,34 @@ class ShotVerdictEngine:
         if not left_ankle or not right_ankle:
             return 1
         return 1 if left_ankle["pixel_x"] <= right_ankle["pixel_x"] else -1
+
+    @staticmethod
+    def _verdict_confidence(
+        frame_data_list: List[Dict[str, Any]],
+        impact_frame_idx: int,
+        ball_positions_by_frame: Optional[Dict[int, Tuple[int, int]]],
+    ) -> str:
+        """
+        Confidence tier for how much to trust this verdict, based on how much
+        of the clip had real (not forward-filled) pose detections and whether
+        the ball was actually tracked near the impact frame.
+        """
+        if not frame_data_list:
+            return "LOW"
+        real_pose_count = sum(1 for f in frame_data_list if f.get("pose_detected", True))
+        pose_ratio = real_pose_count / len(frame_data_list)
+
+        ball_tracked_near_impact = False
+        if ball_positions_by_frame:
+            ball_tracked_near_impact = any(
+                abs(f - impact_frame_idx) <= 2 for f in ball_positions_by_frame.keys()
+            )
+
+        if pose_ratio >= 0.85 and ball_tracked_near_impact:
+            return "HIGH"
+        if pose_ratio >= 0.55:
+            return "MEDIUM"
+        return "LOW"
 
     @staticmethod
     def _shot_direction_deg(
@@ -174,6 +220,7 @@ class ShotVerdictEngine:
         shot_classification: Dict[str, Any],
         analytics_scores: Dict[str, float],
         ball_positions_by_frame: Optional[Dict[int, Tuple[int, int]]] = None,
+        batting_stance: str = "AUTO",
     ) -> Dict[str, Any]:
         if not frame_data_list:
             return {
@@ -182,6 +229,8 @@ class ShotVerdictEngine:
                 "execution_score": 75.0,
                 "composite_score": 75.0,
                 "shot_direction_deg": 90.0,
+                "shot_direction_label": "STRAIGHT",
+                "verdict_confidence": "LOW",
                 "impact_frame": impact_frame_idx,
                 "reason": "Insufficient pose data captured for a confident verdict.",
             }
@@ -235,11 +284,13 @@ class ShotVerdictEngine:
             verdict = "BAD_SHOT"
 
         anchor_landmarks = landmarks_by_frame.get(impact_frame_idx) or (frames_landmarks[-1] if frames_landmarks else None)
-        orientation = cls._infer_batting_orientation(anchor_landmarks)
+        orientation = cls._infer_batting_orientation(anchor_landmarks, batting_stance)
         shot_direction_deg = cls._shot_direction_deg(frame_data_list, phases, orientation)
         shot_direction_deg = cls._refine_direction_with_ball(
             shot_direction_deg, impact_frame_idx, ball_positions_by_frame, frame_data_list
         )
+        shot_direction_label = get_fielding_position(shot_direction_deg)
+        verdict_confidence = cls._verdict_confidence(frame_data_list, impact_frame_idx, ball_positions_by_frame)
 
         if errors:
             worst = errors[0]
@@ -255,6 +306,8 @@ class ShotVerdictEngine:
             "execution_score": round(execution_score, 1),
             "composite_score": round(composite_score, 1),
             "shot_direction_deg": round(shot_direction_deg, 1),
+            "shot_direction_label": shot_direction_label,
+            "verdict_confidence": verdict_confidence,
             "impact_frame": impact_frame_idx,
             "reason": reason,
         }

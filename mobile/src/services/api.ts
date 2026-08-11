@@ -68,7 +68,8 @@ export const getOverlayVideoUrl = (overlayPath: string): string => {
 export const uploadVideoForAnalysis = async (
   videoUri: string,
   movementProfile: string = 'CRICKET',
-  onProgress?: (percentage: number) => void
+  onProgress?: (percentage: number) => void,
+  battingStance: 'AUTO' | 'RIGHT' | 'LEFT' = 'AUTO'
 ): Promise<{ id?: string; video_id?: string; report_id?: string; overlay_video_path?: string }> => {
   const formData = new FormData();
   
@@ -84,6 +85,7 @@ export const uploadVideoForAnalysis = async (
   });
 
   formData.append('movement_profile', movementProfile);
+  formData.append('batting_stance', battingStance);
 
   try {
     const response = await apiClient.post('/videos/upload', formData, {
@@ -130,6 +132,51 @@ export const pollForAnalysisResult = async (
   return await getAnalysisReport(videoId);
 };
 
+export interface FrameDetectionResult {
+  batsman_detected: boolean;
+  is_aligned: boolean;
+  confidence?: number;
+  message?: string;
+}
+
+/**
+ * Sends a single camera-preview snapshot to the backend for a fast pose
+ * check, used to drive the real-time "batsman detected & aligned" framing
+ * HUD before recording starts (not the full analysis pipeline).
+ */
+export const detectBatsmanInFrame = async (imageUri: string): Promise<FrameDetectionResult> => {
+  const formData = new FormData();
+  const filename = imageUri.split('/').pop() || 'frame.jpg';
+  // @ts-ignore: FormData in React Native accepts uri/name/type object
+  formData.append('file', {
+    uri: imageUri,
+    name: filename,
+    type: 'image/jpeg',
+  });
+
+  const response = await apiClient.post('/videos/detect-frame', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 8000,
+  });
+  return response.data;
+};
+
+export interface ShotHistoryItem {
+  video_id: string;
+  created_at: string;
+  shot_type?: string;
+  verdict?: 'GOOD_SHOT' | 'AVERAGE_SHOT' | 'BAD_SHOT';
+  composite_score?: number;
+  shot_direction_label?: string;
+  shot_count: number;
+  overlay_video_path?: string;
+}
+
+export const getShotHistory = async (): Promise<ShotHistoryItem[]> => {
+  const response = await apiClient.get('/videos/history');
+  return response.data;
+};
+
 export const askAiCoach = async (videoId: string, message: string): Promise<string> => {
   const response = await apiClient.post(`/analysis/${videoId}/chat`, { message });
   return response.data.response;
@@ -143,10 +190,11 @@ export const uploadAndGetOverlay = async (
   movementProfile: string = 'CRICKET',
   onProgress?: (percentage: number) => void,
   maxAttempts: number = 30,
-  intervalMs: number = 1500
+  intervalMs: number = 1500,
+  battingStance: 'AUTO' | 'RIGHT' | 'LEFT' = 'AUTO'
 ): Promise<string> => {
   // Step 1: upload video
-  const uploadResult = await uploadVideoForAnalysis(videoUri, movementProfile, onProgress);
+  const uploadResult = await uploadVideoForAnalysis(videoUri, movementProfile, onProgress, battingStance);
   const videoId = uploadResult.video_id ?? uploadResult.id;
   if (!videoId) {
     throw new Error('Video ID not returned from upload');

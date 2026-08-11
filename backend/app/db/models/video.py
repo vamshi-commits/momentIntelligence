@@ -16,6 +16,7 @@ class Video(Base):
     file_size_bytes = Column(Integer, nullable=True)
     status = Column(String, default="PENDING")  # PENDING, PROCESSING, COMPLETED, FAILED
     movement_profile = Column(String, default="GENERAL") # GENERAL, CRICKET, FITNESS_SQUAT, PHYSIOTHERAPY, INDUSTRIAL_SAFETY
+    batting_stance = Column(String, default="AUTO") # AUTO, RIGHT, LEFT — used to orient the AI Coach shot-direction estimate
     error_message = Column(Text, nullable=True)
     
     duration = Column(Float, nullable=True)

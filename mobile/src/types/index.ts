@@ -37,6 +37,8 @@ export interface ShotVerdict {
   execution_score: number;
   composite_score: number;
   shot_direction_deg: number;
+  shot_direction_label?: string;
+  verdict_confidence?: 'LOW' | 'MEDIUM' | 'HIGH';
   impact_frame: number;
   reason: string;
 }
@@ -64,6 +66,7 @@ export interface AnalysisReport {
     };
     shot_classification?: ShotClassification;
     shot_verdict?: ShotVerdict;
+    shots?: ShotVerdict[];
     time_series_angles?: any[];
     landmark_positions?: any[];
     observations: string[];

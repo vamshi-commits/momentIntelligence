@@ -4,13 +4,16 @@ import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo
 import * as ImagePicker from 'expo-image-picker';
 import { CameraStumpOverlay } from '../components/CameraStumpOverlay';
 import { PitchCreaseOverlay } from '../components/PitchCreaseOverlay';
-import { uploadVideoForAnalysis } from '../services/api';
+import { uploadVideoForAnalysis, detectBatsmanInFrame } from '../services/api';
+
+const FRAME_DETECTION_INTERVAL_MS = 2200;
 
 interface CameraRecordScreenProps {
   onVideoProcessed?: (reportId: string, videoId: string, videoUri?: string) => void;
+  onViewHistory?: () => void;
 }
 
-export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoProcessed }) => {
+export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoProcessed, onViewHistory }) => {
   const [permission, requestPermission] = useCameraPermissions();
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
   const [facing, setFacing] = useState<'back' | 'front'>('back');
@@ -18,10 +21,14 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [tiltAngle, setTiltAngle] = useState(90.0);
-  const [isStumpAligned, setIsStumpAligned] = useState(true);
+  const [isBatsmanDetected, setIsBatsmanDetected] = useState(false);
+  const [isStumpAligned, setIsStumpAligned] = useState(false);
+  const [detectionMessage, setDetectionMessage] = useState('Detecting batsman...');
   const [zoomLevel, setZoomLevel] = useState(1.0);
+  const [battingStance, setBattingStance] = useState<'AUTO' | 'RIGHT' | 'LEFT'>('AUTO');
 
   const cameraRef = useRef<any>(null);
+  const isDetectingFrameRef = useRef(false);
 
   // Simulated accelerometer sensor updates
   useEffect(() => {
@@ -31,6 +38,50 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
     }, 500);
     return () => clearInterval(interval);
   }, []);
+
+  // Real live batsman-in-frame detection: periodically grabs a lightweight
+  // camera snapshot (while idle, never during actual video recording) and
+  // sends it to the backend for a fast MediaPipe pose check, driving the
+  // on-screen "batsman aligned" HUD with real feedback instead of a static
+  // always-green badge. Deliberately avoids switching the CameraView `mode`
+  // prop away from 'video' (mode switches are slow/unreliable and would risk
+  // breaking the record button), so snapshot failures are swallowed silently.
+  useEffect(() => {
+    if (!permission?.granted || isRecording || isUploading) {
+      return;
+    }
+
+    const interval = setInterval(async () => {
+      if (isDetectingFrameRef.current || !cameraRef.current) {
+        return;
+      }
+      isDetectingFrameRef.current = true;
+      try {
+        const photo = await cameraRef.current.takePictureAsync({
+          quality: 0.2,
+          skipProcessing: true,
+          base64: false,
+        });
+        if (photo?.uri) {
+          const result = await detectBatsmanInFrame(photo.uri);
+          setIsBatsmanDetected(result.batsman_detected);
+          setIsStumpAligned(result.is_aligned);
+          setDetectionMessage(
+            result.batsman_detected
+              ? (result.message || (result.is_aligned ? 'Batsman aligned in frame' : 'Adjust framing'))
+              : 'No batsman detected in frame'
+          );
+        }
+      } catch (err) {
+        // Snapshot/detection is best-effort live feedback; never let it disrupt recording
+        console.log('Live frame detection skipped', err);
+      } finally {
+        isDetectingFrameRef.current = false;
+      }
+    }, FRAME_DETECTION_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [permission?.granted, isRecording, isUploading]);
 
   // Request Camera & Microphone Permissions if needed
   useEffect(() => {
@@ -103,7 +154,7 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
       // 1. Multipart Upload
       const result = await uploadVideoForAnalysis(videoUri, 'CRICKET', (progress) => {
         setUploadProgress(Math.min(75, progress));
-      });
+      }, battingStance);
 
       const videoId = result.id || result.video_id;
 
@@ -199,13 +250,37 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
         facing={facing}
         zoom={Math.min(1.0, (zoomLevel - 1.0) / 3.4)}
       >
-        {/* CricVision Perspective Pitch Crease & Zoom Overlay */}
+        {/* CricVision Perspective Pitch Crease & Zoom Overlay — reflects real live batsman detection */}
         <PitchCreaseOverlay
           zoomLevel={zoomLevel}
           onZoomChange={handleZoomChange}
-          isCalibrated={true}
+          isCalibrated={isStumpAligned}
+          statusText={detectionMessage.toUpperCase()}
         />
       </CameraView>
+
+      {/* Shot History Entry Point */}
+      {onViewHistory && (
+        <TouchableOpacity style={styles.historyButton} onPress={onViewHistory}>
+          <Text style={styles.historyButtonText}>📊 HISTORY</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Batting Stance Selector — helps the AI Coach orient shot direction correctly */}
+      <View style={styles.stanceBar}>
+        <Text style={styles.stanceLabel}>STANCE</Text>
+        {(['AUTO', 'RIGHT', 'LEFT'] as const).map((stance) => (
+          <TouchableOpacity
+            key={stance}
+            style={[styles.stancePill, battingStance === stance && styles.stancePillActive]}
+            onPress={() => setBattingStance(stance)}
+          >
+            <Text style={[styles.stancePillText, battingStance === stance && styles.stancePillTextActive]}>
+              {stance === 'AUTO' ? 'AUTO' : stance === 'RIGHT' ? 'RIGHT-HAND' : 'LEFT-HAND'}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
 
       {/* Floating Shutter / Controls Bar */}
       <View style={styles.controlsBar}>
@@ -273,6 +348,61 @@ const styles = StyleSheet.create({
   },
   cameraViewport: {
     flex: 1,
+  },
+  historyButton: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+    zIndex: 21,
+  },
+  historyButtonText: {
+    color: '#38bdf8',
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  stanceBar: {
+    position: 'absolute',
+    top: 16,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    zIndex: 20,
+  },
+  stanceLabel: {
+    color: '#64748b',
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    marginRight: 4,
+  },
+  stancePill: {
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  stancePillActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    borderColor: '#10b981',
+  },
+  stancePillText: {
+    color: '#94a3b8',
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+  stancePillTextActive: {
+    color: '#10b981',
   },
   controlsBar: {
     position: 'absolute',
