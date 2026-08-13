@@ -41,7 +41,8 @@ async def get_analysis_report(
             content={
                 "status": video.status,
                 "video_id": video_id,
-                "detail": f"Analysis in progress: {video.status}"
+                "detail": f"Analysis in progress: {video.status}",
+                "error_message": video.error_message if video.status == "FAILED" else None
             }
         )
 

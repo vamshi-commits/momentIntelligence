@@ -4,9 +4,14 @@ import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo
 import * as ImagePicker from 'expo-image-picker';
 import { CameraStumpOverlay } from '../components/CameraStumpOverlay';
 import { PitchCreaseOverlay } from '../components/PitchCreaseOverlay';
-import { uploadVideoForAnalysis, detectBatsmanInFrame } from '../services/api';
+import { uploadVideoForAnalysis, detectBatsmanInFrame, pollForAnalysisResult, PollStatusUpdate } from '../services/api';
 
-const FRAME_DETECTION_INTERVAL_MS = 2200;
+// expo-camera's Android session can only serve one capture mode at a time:
+// takePictureAsync() reliably fails while mode="video". Detection cycles are
+// spaced out to minimize how often we have to flip modes (and the resulting
+// preview flicker) while still feeling "live".
+const FRAME_DETECTION_INTERVAL_MS = 4000;
+const CAMERA_MODE_SWITCH_TIMEOUT_MS = 700;
 
 interface CameraRecordScreenProps {
   onVideoProcessed?: (reportId: string, videoId: string, videoUri?: string) => void;
@@ -20,15 +25,43 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
   const [isRecording, setIsRecording] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [stageText, setStageText] = useState('Preparing upload...');
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [lastVideoUri, setLastVideoUri] = useState<string | null>(null);
   const [tiltAngle, setTiltAngle] = useState(90.0);
   const [isBatsmanDetected, setIsBatsmanDetected] = useState(false);
   const [isStumpAligned, setIsStumpAligned] = useState(false);
   const [detectionMessage, setDetectionMessage] = useState('Detecting batsman...');
   const [zoomLevel, setZoomLevel] = useState(1.0);
   const [battingStance, setBattingStance] = useState<'AUTO' | 'RIGHT' | 'LEFT'>('AUTO');
+  const [cameraMode, setCameraMode] = useState<'video' | 'picture'>('video');
 
   const cameraRef = useRef<any>(null);
   const isDetectingFrameRef = useRef(false);
+  const cameraReadyResolverRef = useRef<(() => void) | null>(null);
+
+  // Resolves once the CameraView reports itself ready again after a `mode`
+  // change (or after `timeoutMs`, whichever comes first, so a slow/missing
+  // onCameraReady callback on some devices can never hang the app).
+  const waitForCameraReady = (timeoutMs: number) =>
+    new Promise<void>((resolve) => {
+      let settled = false;
+      const settle = () => {
+        if (!settled) {
+          settled = true;
+          cameraReadyResolverRef.current = null;
+          resolve();
+        }
+      };
+      cameraReadyResolverRef.current = settle;
+      setTimeout(settle, timeoutMs);
+    });
+
+  const handleCameraReady = () => {
+    if (cameraReadyResolverRef.current) {
+      cameraReadyResolverRef.current();
+    }
+  };
 
   // Simulated accelerometer sensor updates
   useEffect(() => {
@@ -43,9 +76,13 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
   // camera snapshot (while idle, never during actual video recording) and
   // sends it to the backend for a fast MediaPipe pose check, driving the
   // on-screen "batsman aligned" HUD with real feedback instead of a static
-  // always-green badge. Deliberately avoids switching the CameraView `mode`
-  // prop away from 'video' (mode switches are slow/unreliable and would risk
-  // breaking the record button), so snapshot failures are swallowed silently.
+  // always-green badge.
+  //
+  // expo-camera's Android session only supports takePictureAsync() while
+  // `mode="picture"` — it fails 100% of the time while `mode="video"`. So
+  // each cycle briefly flips to picture mode, snaps, then flips back to
+  // video mode (required for recordAsync) before releasing the lock that
+  // guards the record button (see handleToggleRecord).
   useEffect(() => {
     if (!permission?.granted || isRecording || isUploading) {
       return;
@@ -57,6 +94,9 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
       }
       isDetectingFrameRef.current = true;
       try {
+        setCameraMode('picture');
+        await waitForCameraReady(CAMERA_MODE_SWITCH_TIMEOUT_MS);
+
         const photo = await cameraRef.current.takePictureAsync({
           quality: 0.2,
           skipProcessing: true,
@@ -76,6 +116,8 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
         // Snapshot/detection is best-effort live feedback; never let it disrupt recording
         console.log('Live frame detection skipped', err);
       } finally {
+        setCameraMode('video');
+        await waitForCameraReady(CAMERA_MODE_SWITCH_TIMEOUT_MS);
         isDetectingFrameRef.current = false;
       }
     }, FRAME_DETECTION_INTERVAL_MS);
@@ -121,6 +163,21 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
       // Start real camera recording
       if (cameraRef.current) {
         try {
+          // Guard against the rare race where a live-detection cycle is
+          // mid-flight (camera briefly in 'picture' mode) when the user taps
+          // record. Poll until it releases (snapshot + mode-switch + backend
+          // call can take a couple seconds worst-case), then force 'video'
+          // mode and confirm the camera is ready before calling recordAsync —
+          // calling it while still in 'picture' mode is what breaks recording.
+          const detectionReleaseDeadline = Date.now() + 3000;
+          while (isDetectingFrameRef.current && Date.now() < detectionReleaseDeadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          if (cameraMode !== 'video') {
+            setCameraMode('video');
+            await waitForCameraReady(CAMERA_MODE_SWITCH_TIMEOUT_MS);
+          }
+
           setIsRecording(true);
           const recordPromise = cameraRef.current.recordAsync({
             maxDuration: 15,
@@ -146,48 +203,69 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
     }
   };
 
+  const STAGE_LABELS: Record<string, string> = {
+    PENDING: 'Queued for analysis...',
+    PROCESSING: 'Detecting shots & analyzing biomechanics...',
+    RETRYING: 'Reconnecting to server...',
+  };
+
   const processRecordedVideo = async (videoUri: string) => {
+    setLastVideoUri(videoUri);
+    setUploadError(null);
     try {
       setIsUploading(true);
-      setUploadProgress(15);
+      setUploadProgress(2);
+      setStageText('Uploading video...');
 
-      // 1. Multipart Upload
+      // 1. Multipart Upload (0-70% of the visible bar)
       const result = await uploadVideoForAnalysis(videoUri, 'CRICKET', (progress) => {
-        setUploadProgress(Math.min(75, progress));
+        setUploadProgress(Math.max(2, Math.min(70, progress * 0.7)));
       }, battingStance);
 
       const videoId = result.id || result.video_id;
-
-      if (videoId) {
-        setUploadProgress(85);
-        // 2. Poll Backend until MediaPipe 3D Pose & YOLO detection completes
-        try {
-
-          const { pollForAnalysisResult } = require('../services/api');
-          const report = await pollForAnalysisResult(videoId);
-          setUploadProgress(100);
-          setIsUploading(false);
-
-          if (onVideoProcessed) {
-            onVideoProcessed(report.id || videoId, videoId, videoUri);
-          }
-          return;
-        } catch (pollErr) {
-          console.log('Polling fallback', pollErr);
-        }
+      if (!videoId) {
+        throw new Error('Upload succeeded but no video ID was returned by the server.');
       }
 
+      setUploadProgress(72);
+      setStageText('Queued for analysis...');
+
+      // 2. Poll Backend until MediaPipe 3D Pose & YOLO detection completes,
+      // driving real stage text + a slowly-advancing progress bar instead of
+      // a static spinner for what can now be a multi-minute wait on
+      // multi-shot net-session videos.
+      const report = await pollForAnalysisResult(videoId, 90, 2000, (update: PollStatusUpdate) => {
+        const elapsedSec = Math.round(update.elapsedMs / 1000);
+        const label = STAGE_LABELS[update.status] || 'Analyzing your shot...';
+        setStageText(`${label} (${elapsedSec}s)`);
+        // Creep from 72% to 96% over the polling window so the bar never
+        // looks stuck even during long multi-shot processing.
+        setUploadProgress(Math.min(96, 72 + update.attempt * 0.5));
+      });
+
+      setUploadProgress(100);
+      setStageText('Done!');
       setIsUploading(false);
-      if (onVideoProcessed && videoId) {
-        onVideoProcessed(videoId, videoId, videoUri);
-      }
-    } catch (error) {
-      console.error('Upload error', error);
-      setIsUploading(false);
+
       if (onVideoProcessed) {
-        onVideoProcessed('report-uuid', 'video-uuid', videoUri);
+        onVideoProcessed(report.id || videoId, videoId, videoUri);
       }
+    } catch (error: any) {
+      console.error('Upload/analysis error', error);
+      setIsUploading(false);
+      setUploadError(error?.message || 'Something went wrong while uploading or analyzing your shot.');
     }
+  };
+
+  const handleRetry = () => {
+    if (lastVideoUri) {
+      processRecordedVideo(lastVideoUri);
+    }
+  };
+
+  const handleDismissError = () => {
+    setUploadError(null);
+    setLastVideoUri(null);
   };
 
   const handlePickGalleryVideo = async () => {
@@ -245,10 +323,13 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
       {/* Live Native Camera Feed with Real MP4 Video Capture */}
       <CameraView
         ref={cameraRef}
-        mode="video"
+        mode={cameraMode}
+        onCameraReady={handleCameraReady}
         style={styles.cameraViewport}
         facing={facing}
         zoom={Math.min(1.0, (zoomLevel - 1.0) / 3.4)}
+        videoQuality="720p"
+        videoBitrate={4_000_000}
       >
         {/* CricVision Perspective Pitch Crease & Zoom Overlay — reflects real live batsman detection */}
         <PitchCreaseOverlay
@@ -291,7 +372,11 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
         {isUploading ? (
           <View style={styles.loadingBox}>
             <ActivityIndicator size="large" color="#10b981" />
-            <Text style={styles.loadingText}>Processing MediaPipe & YOLO Analysis...</Text>
+            <Text style={styles.loadingText}>{stageText}</Text>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${Math.round(uploadProgress)}%` }]} />
+            </View>
+            <Text style={styles.progressPercent}>{Math.round(uploadProgress)}%</Text>
           </View>
         ) : (
           <TouchableOpacity
@@ -306,6 +391,24 @@ export const CameraRecordScreen: React.FC<CameraRecordScreenProps> = ({ onVideoP
           <Text style={styles.galleryButtonText}>📁 UPLOAD</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Upload/Analysis Failure — real error + retry instead of a broken screen */}
+      {uploadError && (
+        <View style={styles.errorOverlay}>
+          <View style={styles.errorCard}>
+            <Text style={styles.errorTitle}>⚠️ ANALYSIS FAILED</Text>
+            <Text style={styles.errorMessage}>{uploadError}</Text>
+            <View style={styles.errorButtonRow}>
+              <TouchableOpacity style={styles.errorRetryButton} onPress={handleRetry}>
+                <Text style={styles.errorRetryButtonText}>RETRY</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.errorDismissButton} onPress={handleDismissError}>
+                <Text style={styles.errorDismissButtonText}>DISMISS</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
     </View>
   );
 };
@@ -470,12 +573,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#ef4444',
   },
   loadingBox: {
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    backgroundColor: 'rgba(15, 23, 42, 0.94)',
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
-    flexDirection: 'row',
+    minWidth: 240,
     borderWidth: 1,
     borderColor: '#10b981',
   },
@@ -483,6 +586,88 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 12,
     fontWeight: 'bold',
-    marginLeft: 10,
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  progressTrack: {
+    width: '100%',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    marginTop: 10,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: '#10b981',
+  },
+  progressPercent: {
+    color: '#10b981',
+    fontSize: 11,
+    fontWeight: 'bold',
+    marginTop: 4,
+  },
+  errorOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  errorCard: {
+    width: '100%',
+    backgroundColor: '#1e293b',
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#ef4444',
+    alignItems: 'center',
+  },
+  errorTitle: {
+    color: '#ef4444',
+    fontSize: 15,
+    fontWeight: 'bold',
+    marginBottom: 10,
+    letterSpacing: 1,
+  },
+  errorMessage: {
+    color: '#e2e8f0',
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+    marginBottom: 18,
+  },
+  errorButtonRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  errorRetryButton: {
+    backgroundColor: '#10b981',
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  errorRetryButtonText: {
+    color: '#0f172a',
+    fontWeight: 'bold',
+    fontSize: 13,
+  },
+  errorDismissButton: {
+    backgroundColor: 'transparent',
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#64748b',
+  },
+  errorDismissButtonText: {
+    color: '#94a3b8',
+    fontWeight: 'bold',
+    fontSize: 13,
   },
 });

@@ -113,23 +113,63 @@ export const getAnalysisReport = async (videoId: string): Promise<AnalysisReport
   return response.data;
 };
 
+export interface PollStatusUpdate {
+  status: string;
+  elapsedMs: number;
+  attempt: number;
+}
+
+/**
+ * Polls GET /analysis/{videoId} until the report is ready. Distinguishes
+ * three outcomes instead of the old "give up after 45s and return a useless
+ * partial object" behavior:
+ * 1. Success — report with overlay/scores is returned.
+ * 2. Explicit backend failure (video.status === 'FAILED') — throws
+ *    immediately with the real error_message from the server instead of
+ *    burning through the remaining poll budget.
+ * 3. Still processing after maxAttempts — throws a clear timeout error.
+ * Transient network hiccups during polling are swallowed and retried.
+ * `onStatusUpdate` lets the UI show live stage text + elapsed time instead
+ * of a static spinner for the whole wait.
+ */
 export const pollForAnalysisResult = async (
   videoId: string,
-  maxAttempts: number = 30,
-  intervalMs: number = 1500
+  maxAttempts: number = 90,
+  intervalMs: number = 2000,
+  onStatusUpdate?: (update: PollStatusUpdate) => void
 ): Promise<AnalysisReport> => {
+  const startTime = Date.now();
+
   for (let i = 0; i < maxAttempts; i++) {
+    let report: any = null;
+    let networkError = false;
     try {
-      const report = await getAnalysisReport(videoId);
+      report = await getAnalysisReport(videoId);
+    } catch (e) {
+      networkError = true;
+    }
+
+    if (!networkError) {
       if (report && (report.overlay_video_url || report.overlay_video_path || report.overall_score)) {
         return report;
       }
-    } catch (e) {
-      // Continue polling until completed
+
+      const status = report?.status || 'PROCESSING';
+      if (status === 'FAILED') {
+        throw new Error(
+          report?.error_message || 'Analysis failed on the server. Please try recording again.'
+        );
+      }
+
+      onStatusUpdate?.({ status, elapsedMs: Date.now() - startTime, attempt: i });
+    } else {
+      onStatusUpdate?.({ status: 'RETRYING', elapsedMs: Date.now() - startTime, attempt: i });
     }
+
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  return await getAnalysisReport(videoId);
+
+  throw new Error('Analysis is taking longer than expected. Please check back shortly from Shot History.');
 };
 
 export interface FrameDetectionResult {
